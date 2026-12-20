@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-18T18:03:59Z",
+  "title": "Design System: GoFileServer Sync",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Mint Action",
+        "canonical": "#92d8bd",
+        "tonalRamp": ["#12251f", "#1c4034", "#2f614f", "#4e8b73", "#74b99b", "#92d8bd", "#b5e5d2", "#f0faf5"]
+      },
+      "accent-ink": {
+        "role": "neutral",
+        "displayName": "Deep Green Ink",
+        "canonical": "#10251e",
+        "tonalRamp": ["#101914", "#182820", "#254235", "#37624f", "#4e806d", "#77a897", "#b0d1c4", "#f1f8f5"]
+      },
+      "neutral-bg": {
+        "role": "neutral",
+        "displayName": "Graphite Background",
+        "canonical": "#0b1017",
+        "tonalRamp": ["#0b1017", "#1a2028", "#2a323e", "#414b5a", "#5f6b7b", "#8591a0", "#b6bec7", "#f4f6f8"]
+      },
+      "neutral-text": {
+        "role": "neutral",
+        "displayName": "Soft White",
+        "canonical": "#e8edf5",
+        "tonalRamp": ["#111820", "#202934", "#343f4e", "#4c5969", "#697687", "#929dac", "#c2cad4", "#fbfcfe"]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted Blue Gray",
+        "canonical": "#91a0b3",
+        "tonalRamp": ["#101821", "#1b2531", "#2a3948", "#3f5368", "#5a7087", "#91a0b3", "#c2ccd8", "#f0f3f6"]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Slate Border",
+        "canonical": "#253142",
+        "tonalRamp": ["#101722", "#1c2734", "#253142", "#3b4a5b", "#5b6b7c", "#8491a0", "#b8c0c9", "#f4f5f7"]
+      },
+      "conflict": {
+        "role": "tertiary",
+        "displayName": "Conflict Coral",
+        "canonical": "#f0b5a5",
+        "tonalRamp": ["#241815", "#472820", "#704034", "#a15a4b", "#cf806d", "#f0b5a5", "#f7d2c8", "#fcf3ef"]
+      }
+    },
+    "typographyMeta": {
+      "display": {"displayName": "Display", "purpose": "Main app heading."},
+      "title": {"displayName": "Section title", "purpose": "Section headings."},
+      "body": {"displayName": "Body", "purpose": "Introductory copy."},
+      "label": {"displayName": "Form label", "purpose": "Labels above account and folder fields."}
+    },
+    "shadows": [
+      {"name": "section-panel", "value": "0 16px 38px #00000018", "purpose": "Subtle depth under task panels."}
+    ],
+    "motion": [
+      {"name": "control-hover", "value": "filter 0.15s, transform 0.15s", "purpose": "Small brightness and lift response on buttons."}
+    ],
+    "breakpoints": [
+      {"name": "mobile", "value": "600px"}
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Main action, mint fill with deep green text.",
+      "html": "<button class=\"ds-button-primary\">Sync now</button>",
+      "css": ".ds-button-primary{height:40px;padding:0 16px;border:0;border-radius:8px;background:#92d8bd;color:#10251e;font:700 13px ui-sans-serif,system-ui,sans-serif;cursor:pointer;transition:filter .15s,transform .15s}.ds-button-primary:hover{filter:brightness(1.08);transform:translateY(-1px)}.ds-button-primary:focus-visible{outline:auto}.ds-button-primary:active{filter:brightness(1.08);transform:translateY(-1px)}.ds-button-primary:disabled{opacity:.48;cursor:not-allowed}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Supporting action such as choosing a local folder.",
+      "html": "<button class=\"ds-button-secondary\">Browse</button>",
+      "css": ".ds-button-secondary{height:40px;padding:0 16px;border:0;border-radius:8px;background:#263444;color:#e8edf5;font:700 13px ui-sans-serif,system-ui,sans-serif;cursor:pointer;transition:filter .15s,transform .15s}.ds-button-secondary:hover{filter:brightness(1.08);transform:translateY(-1px)}.ds-button-secondary:focus-visible{outline:auto}.ds-button-secondary:active{filter:brightness(1.08);transform:translateY(-1px)}.ds-button-secondary:disabled{opacity:.48;cursor:not-allowed}"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Dark field for URLs, usernames, and local paths.",
+      "html": "<input class=\"ds-field\" placeholder=\"Server URL\" />",
+      "css": ".ds-field{height:42px;width:100%;padding:0 12px;border:1px solid #334254;border-radius:8px;background:#0c131d;color:#e8edf5;font:400 13px ui-sans-serif,system-ui,sans-serif}.ds-field::placeholder{color:#8b99aa}.ds-field:hover,.ds-field:active{border-color:#334254}.ds-field:focus,.ds-field:focus-visible{outline:0;border-color:#92d8bd;box-shadow:0 0 0 3px #92d8bd20}"
+    },
+    {
+      "name": "Account Select",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Selects which configured account owns a mapping.",
+      "html": "<select class=\"ds-select\"><option>Account</option></select>",
+      "css": ".ds-select{height:42px;width:100%;padding:0 12px;border:1px solid #334254;border-radius:8px;background:#0c131d;color:#e8edf5;font:400 13px ui-sans-serif,system-ui,sans-serif}.ds-select:hover,.ds-select:active{border-color:#334254}.ds-select:focus,.ds-select:focus-visible{outline:0;border-color:#92d8bd;box-shadow:0 0 0 3px #92d8bd20}"
+    },
+    {
+      "name": "Task Panel",
+      "kind": "custom",
+      "description": "Groups one account, mapping, activity, or conflict task.",
+      "html": "<section class=\"ds-panel\"><h2>Server account</h2></section>",
+      "css": ".ds-panel{padding:24px;border:1px solid #253142;border-radius:14px;background:linear-gradient(145deg,rgba(20,30,43,.96),rgba(15,23,33,.96));box-shadow:0 16px 38px #00000018;color:#e8edf5}"
+    },
+    {
+      "name": "Mapping Row",
+      "kind": "custom",
+      "description": "Keeps remote and local folder paths visible together.",
+      "html": "<article class=\"ds-mapping\"><span>Remote folder</span><span>Local folder</span></article>",
+      "css": ".ds-mapping{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px;border:1px solid #293647;border-radius:8px;background:#0c131d;color:#c3ceda;font:400 12px ui-sans-serif,system-ui,sans-serif;overflow-wrap:anywhere}@media(max-width:600px){.ds-mapping{grid-template-columns:1fr;gap:5px}}"
+    },
+    {
+      "name": "Conflict Entry",
+      "kind": "custom",
+      "description": "Identifies a path and reason that needs review.",
+      "html": "<li class=\"ds-conflict\">report.txt: both sides changed</li>",
+      "css": ".ds-conflict{color:#f0b5a5;font:400 13px/1.7 ui-sans-serif,system-ui,sans-serif}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet File Desk",
+    "overview": "The interface is a calm, low-noise place to connect accounts, choose folders, and check sync state. Account setup and folder mapping stay distinct; activity and conflicts remain easy to find.\n\nGraphite surfaces carry routine work. Mint marks primary actions, while warm coral calls attention to conflicts. Panels use tonal separation, fine borders, a subtle shadow, and rounded controls. The current UI has no additional brand assets or visual references.",
+    "keyCharacteristics": [
+      "Calm and operational rather than promotional.",
+      "Mint identifies the main action; warm coral identifies conflict state.",
+      "Server, remote folder, and local folder remain explicit in the setup flow."
+    ],
+    "rules": [],
+    "dos": [
+      "Do use mint for the main action and warm coral for conflicts.",
+      "Do keep server account setup, folder mapping, sync activity, and conflicts easy to distinguish.",
+      "Do let long local and remote paths wrap within their rows."
+    ],
+    "donts": [
+      "Don't use the conflict color for routine actions.",
+      "Don't hide sync errors or conflicts inside decorative status indicators.",
+      "Don't replace the system font stack with a bundled display face without a confirmed brand requirement."
+    ]
+  }
+}

@@ -1,0 +1,66 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// cpuLevels maps the Settings choice to the share of one core the sync may use.
+var cpuLevels = map[string]int{"low": 25, "normal": 50, "high": 80}
+
+// cpuPercent is the active limit. 100 means no limit.
+var cpuPercent = cpuLevels["normal"]
+
+// cpuPause sleeps after `work` of CPU time so busy time stays near cpuPercent of wall time.
+// shortcut: per-chunk sleep, so very short chunks are limited less precisely; upgrade to a windowed budget if that matters.
+func cpuPause(work time.Duration) {
+	p := cpuPercent
+	if p <= 0 || p >= 100 {
+		return
+	}
+	time.Sleep(work * time.Duration(100-p) / time.Duration(p))
+}
+
+func loadCPULevel() (string, error) {
+	ctx := context.Background()
+	db, err := openDB(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	var value string
+	err = db.QueryRowContext(ctx, "SELECT value FROM registry_state WHERE key='cpu_level'").Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "normal", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, ok := cpuLevels[value]; !ok {
+		return "normal", nil
+	}
+	return value, nil
+}
+
+func (Service) SetCPULevel(level string) error {
+	if _, ok := cpuLevels[level]; !ok {
+		return fmt.Errorf("unknown CPU level %q", level)
+	}
+	ctx := context.Background()
+	db, err := openDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if _, err = db.ExecContext(ctx, "INSERT OR REPLACE INTO registry_state(key,value) VALUES('cpu_level',?)", level); err != nil {
+		return err
+	}
+	desktop.Lock()
+	desktop.cpuLevel = level
+	desktop.Unlock()
+	cpuPercent = cpuLevels[level]
+	return nil
+}

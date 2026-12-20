@@ -1,0 +1,5 @@
+{
+  "name": "GoFileServer Sync",
+  "identifier": "dev.bartsch.gofileserver-sync",
+  "out": "build"
+}

@@ -1,0 +1,96 @@
+# GoFileServer Sync
+
+Desktop and CLI client built in Go with [MyGo](../mygo). The UI uses MyGo's
+system webview. Account passwords use MyGo's OS credential vault and never
+enter the SQLite database. When no OS credential vault is available, passwords
+are stored as plaintext files under the user's config directory with owner-only
+permissions (`~/.config/gofileserver-sync/credentials` on Linux).
+
+## Run
+
+```sh
+go run .
+```
+
+SQLite is compiled into the executable through `modernc.org/sqlite`.
+No SQLite shared library or extraction step is needed.
+
+```sh
+CGO_ENABLED=0 go build -o gofileserver-sync .
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui" -o gofileserver-sync.exe .
+```
+
+Linux uses GTK and WebKitGTK. Windows uses WebView2.
+
+An optional account alias shortens the displayed remote path to `Work:Documents`.
+Edit only the alias with the password blank. CLI account commands accept
+`--alias NAME` after the username.
+
+In the desktop queue, different servers run in parallel by default. Turn
+this off in Sync settings to run one folder at a time. Running jobs finish
+when the setting changes. Up and Down reorder waiting folders. Stop cancels
+one run and Stop all clears the queue and cancels all current runs. Completed
+changes stay in place. Pause a folder to prevent future automatic runs.
+
+Listing progress uses the previous completed remote listing as an estimate.
+The first scan shows files found. Counts exclude ignored files and folders.
+After listing, the client knows the exact number of remote files to check.
+
+Use Edit in Sync activity to change a folder’s account or paths. Changes
+preserve exclusions and pause the folder with fresh sync history. Review
+both paths before resuming. No files are moved.
+
+The CLI uses the same database and credentials:
+
+```sh
+go run . accounts
+go run . help
+go run . mappings --json
+go run . sync
+go run . sync --mapping MAPPING_ID
+go run . sync --verbose --progress
+go run . add-account https://files.example.org alice
+go run . edit-account ACCOUNT_ID https://files.example.org alice
+go run . remove-account ACCOUNT_ID
+go run . add-mapping ACCOUNT_ID REMOTE_PATH LOCAL_PATH
+```
+
+Use the ID from `mappings` to sync one active folder. Paused folders stay paused.
+Adding or editing an account verifies the supplied password against the WebDAV root.
+Changing server or username assigns new account and folder IDs, preserves exclusions,
+and pauses folders with fresh sync history. Review paths before resuming.
+Removal forgets the account, password and mappings. Local and remote files stay
+in place. Old mapping databases remain on disk.
+
+Accounts and folder settings live in `settings.db`. Each sync folder has a
+separate database at `mappings/<mapping-id>.sqlite3` under MyGo's app data
+directory. Existing data migrates automatically from `sync.sqlite3`; that old
+file stays as a backup. Baselines, conflicts, exclusions, and pending state
+move into each folder database the first time that folder is opened.
+
+`add-account` prompts for the app password without echo when run in a
+terminal. It also reads the password from stdin when piped. HTTP is supported,
+but sends credentials and files without encryption; use HTTPS on untrusted
+networks. `add-mapping` takes a path relative to the selected account's user
+folder, such as `Documents/Projects`; use `.` for that folder's root.
+`sync --verbose` lists file actions; `sync --progress` reports remote scan
+counts and per-file transfer bytes and percentages.
+
+The current app provides account and folder setup, two-way sync, conditional
+WebDAV transfers, and visible conflict records. It preserves files on ambiguous
+changes. Desktop builds add local folder watching, hourly reconciliation,
+pause/resume, exclusions, offline recovery, and OS trash for remote deletions.
+Mobile clients remain future work.
+
+## Exclusion rules
+
+Global exclusions start with the [Nextcloud desktop patterns](https://github.com/nextcloud/desktop/blob/master/sync-exclude.lst).
+The Nextcloud cleanup marker `]` is stripped. Exclusions skip files on both sides.
+They never request cleanup. Clear the global list and save to disable the defaults.
+
+Each sync reads global rules first, then the folder’s rules. Last match wins.
+Use one pattern per line. Names like `*.tmp` match at any depth. Patterns with
+`/` start at the mapping root. Use `*` and `?` within a path component.
+Paths accept both `/` and `\` separators. A directory rule covers its descendants. Prefix a rule with `!` to include a
+match again. For example, exclude `reports` globally and add
+`!reports/final.pdf` to one folder. Changes apply on the next sync.
