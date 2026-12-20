@@ -35,10 +35,7 @@ func startBackgroundSync() {
 	mygo.App.OnQuit(func() { cancel(); stopRunning("") })
 	mygo.Network.OnChanged(func(status mygo.NetworkStatus) {
 		if !status.Online {
-			go func() {
-				markPendingAll(ctx)
-				emitSyncUpdate(SyncUpdate{State: "offline", Message: "Offline; changes will reconcile after reconnect"})
-			}()
+			emitSyncUpdate(SyncUpdate{State: "offline", Message: "Offline; changes will reconcile after reconnect"})
 			return
 		}
 		go reconcileAll(ctx)
@@ -173,11 +170,11 @@ func reconcileAll(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	// Show each folder as checking until its sync starts (queued folders replace this).
+	// Show idle folders as checking until their sync starts. Never replace queued, running or ignored states.
 	if ms, err := mappings(ctx); err == nil {
 		desktop.Lock()
 		for _, m := range ms {
-			if !m.Paused {
+			if _, known := desktop.status[m.ID]; !m.Paused && !known {
 				desktop.status[m.ID] = SyncUpdate{m.ID, "checking", "Queued. Checking server " + serverHost(m.Remote) + " and local folder…"}
 			}
 		}
@@ -188,23 +185,6 @@ func reconcileAll(ctx context.Context) {
 	if err != nil {
 		emitSyncUpdate(SyncUpdate{State: "error", Message: err.Error()})
 		return
-	}
-}
-
-func markPendingAll(ctx context.Context) {
-	ms, err := mappings(ctx)
-	if err != nil {
-		return
-	}
-	for _, m := range ms {
-		if !m.Paused {
-			db, err := openMappingDB(ctx, m.ID)
-			if err != nil {
-				continue
-			}
-			_ = recordPending(ctx, db, m.ID)
-			db.Close()
-		}
 	}
 }
 

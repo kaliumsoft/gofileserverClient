@@ -6,8 +6,8 @@ import (
 )
 
 func TestCPUPauseKeepsShare(t *testing.T) {
-	defer func(p int) { cpuPercent = p }(cpuPercent)
-	cpuPercent = 25
+	defer func(p int64) { cpuPercent.Store(p) }(cpuPercent.Load())
+	cpuPercent.Store(25)
 	start := time.Now()
 	cpuPause(20 * time.Millisecond)
 	// 20ms of work at 25% share should wait about 60ms.
@@ -17,8 +17,8 @@ func TestCPUPauseKeepsShare(t *testing.T) {
 }
 
 func TestCPUPauseUnlimited(t *testing.T) {
-	defer func(p int) { cpuPercent = p }(cpuPercent)
-	cpuPercent = 100
+	defer func(p int64) { cpuPercent.Store(p) }(cpuPercent.Load())
+	cpuPercent.Store(100)
 	start := time.Now()
 	cpuPause(50 * time.Millisecond)
 	if got := time.Since(start); got > 10*time.Millisecond {

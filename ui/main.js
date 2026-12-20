@@ -373,15 +373,21 @@ async function refresh() {
     if (!groups.has(key)) groups.set(key, { mappingId: conflict.mappingId, reason: conflict.reason, items: [] });
     groups.get(key).items.push(conflict);
   }
-  const choices = [["keep-local", "Keep local"], ["keep-remote", "Keep remote"], ["keep-both", "Keep both"]];
+  const choices = [
+    ["keep-local", "Keep local", "Upload the local file over the server copy. If the local file is gone, delete the server copy."],
+    ["keep-remote", "Keep remote", "Replace the local file with the server copy. If the server file is gone, move the local file to the trash."],
+    ["keep-both", "Keep both", "Keep the local file as a copy and download the server version."],
+  ];
   conflictList.replaceChildren(...[...groups.values()].map((group) => {
     const item = document.createElement("li");
     const heading = document.createElement("div");
-    heading.textContent = `${group.reason} (${group.items.length})`;
+    const owner = mappings.find((m) => m.id === group.mappingId);
+    heading.textContent = `${owner ? `${owner.remoteLabel} ⇄ ${owner.local}` : group.mappingId}: ${group.reason} (${group.items.length})`;
     const bulk = document.createElement("div");
-    for (const [action, label] of choices) {
+    for (const [action, label, hint] of choices) {
       const button = document.createElement("button");
       button.className = "text-button";
+      button.title = hint;
       button.textContent = `${label} all`;
       button.onclick = () => resolveConflicts(group.mappingId, group.items.map((c) => c.path), action);
       bulk.append(button);
@@ -390,9 +396,10 @@ async function refresh() {
     for (const conflict of group.items) {
       const row = document.createElement("li");
       row.textContent = conflict.path + " ";
-      for (const [action, label] of choices) {
+      for (const [action, label, hint] of choices) {
         const button = document.createElement("button");
         button.className = "text-button";
+        button.title = hint;
         button.textContent = label;
         button.setAttribute("aria-label", `${label} for ${conflict.path}`);
         button.onclick = () => resolveConflicts(conflict.mappingId, [conflict.path], action);
@@ -598,9 +605,14 @@ function folderDescendants(index) {
 async function toggleFolder(index) {
   const item = folderState.items[index];
   if (item.open) {
+    // Keep the hidden rows, with their unsaved checkbox state, so collapsing loses nothing.
     const [from, to] = folderDescendants(index);
-    folderState.items.splice(from, to - from);
+    item.stash = folderState.items.splice(from, to - from);
     item.open = false;
+  } else if (item.stash) {
+    folderState.items.splice(index + 1, 0, ...item.stash);
+    item.stash = null;
+    item.open = true;
   } else {
     try {
       const children = await call("RemoteSubfolders", folderState.mapping.id, item.rel);
@@ -618,8 +630,18 @@ async function toggleFolder(index) {
 // Checking a folder also sets its loaded subfolders.
 function setFolderChecked(index, checked) {
   const [from, to] = folderDescendants(index);
-  for (let i = index; i < to; i++) folderState.items[i].checked = checked;
+  for (let i = index; i < to; i++) setItemChecked(folderState.items[i], checked);
   renderFolderTree();
+}
+
+function setItemChecked(item, checked) {
+  item.checked = checked;
+  for (const hidden of item.stash || []) setItemChecked(hidden, checked);
+}
+
+// Visible rows plus the rows hidden under collapsed folders, in tree order.
+function allFolderItems(items) {
+  return items.flatMap((item) => [item, ...allFolderItems(item.stash || [])]);
 }
 
 $("#folders-cancel").onclick = () => folderDialog.close();
@@ -657,7 +679,7 @@ $("#folders-save").onclick = async () => {
   const button = $("#folders-save");
   button.disabled = true;
   try {
-    const nodes = folderState.items.map(({ rel, name, checked }) => ({ rel, name, checked }));
+    const nodes = allFolderItems(folderState.items).map(({ rel, name, checked, file }) => ({ rel, name, checked, file: !!file }));
     const localExcluded = await call("SaveFolderSelection", folderState.mapping.id, nodes);
     folderDialog.close();
     const excluded = nodes.filter((n) => !n.checked).length;

@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,12 +27,42 @@ type davMulti struct {
 	Responses []davResponse `xml:"response"`
 }
 type davResponse struct {
-	Href  string        `xml:"href"`
-	Props []davPropstat `xml:"propstat"`
+	Href   string        `xml:"href"`
+	Status string        `xml:"status"`
+	Props  []davPropstat `xml:"propstat"`
 }
 type davPropstat struct {
-	Prop davProp `xml:"prop"`
+	Status string  `xml:"status"`
+	Prop   davProp `xml:"prop"`
 }
+
+// statusOK reports whether a WebDAV status line such as "HTTP/1.1 200 OK" is a 2xx. An empty line counts as OK.
+func statusOK(line string) bool {
+	f := strings.Fields(line)
+	if len(f) == 0 {
+		return true
+	}
+	if len(f) < 2 {
+		return false
+	}
+	code, err := strconv.Atoi(f[1])
+	return err == nil && code >= 200 && code < 300
+}
+
+// prop returns the properties of the first successful propstat. ok is false when the server
+// reported an error for this entry, or sent no properties: the listing is then not trustworthy.
+func (r davResponse) prop() (davProp, bool) {
+	if !statusOK(r.Status) {
+		return davProp{}, false
+	}
+	for _, ps := range r.Props {
+		if statusOK(ps.Status) {
+			return ps.Prop, true
+		}
+	}
+	return davProp{}, false
+}
+
 type davProp struct {
 	ETag     string `xml:"getetag"`
 	Resource struct {
@@ -312,6 +343,11 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 	mu := mappingLock(m.ID)
 	mu.Lock()
 	defer mu.Unlock()
+	unlockFile, lockErr := lockMappingFile(m.ID)
+	if lockErr != nil {
+		return "", lockErr
+	}
+	defer unlockFile()
 	// A queued sync may still hold a mapping replaced by an edit.
 	current, readErr := readMappings(ctx, m.ID)
 	if readErr != nil {
@@ -354,9 +390,6 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		return "", e
 	}
 	defer db.Close()
-	if e = recordPending(ctx, db, m.ID); e != nil {
-		return "", e
-	}
 	baseEntries, e := baselineEntries(ctx, db, m.ID)
 	if e != nil {
 		return "", e
@@ -370,6 +403,10 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 	}
 	remote := map[string]remoteFile{}
 	remoteDirs := map[string]bool{}
+	// Every conflict in this run records the server and local versions it describes, so a later decision can be checked against them.
+	recordConflict := func(ctx context.Context, db *sql.DB, id, rel, reason string) error {
+		return recordConflictAt(ctx, db, id, rel, reason, remote[rel].ETag, filepath.Join(local, filepath.FromSlash(rel)))
+	}
 	scanned := 0
 	foldersListed := 0
 	previous := -1
@@ -409,6 +446,7 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 				return "", errs[i]
 			}
 			rows := results[i]
+			sawSelf := false
 			for _, r := range rows {
 				scanned++
 				if scanned%500 == 0 {
@@ -417,8 +455,10 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 				if ctx.Err() != nil {
 					return "", ctx.Err()
 				}
-				if len(r.Props) == 0 {
-					continue
+				// A failed or empty entry means the listing is incomplete. Missing files would look deleted.
+				prop, propOK := r.prop()
+				if !propOK {
+					return "", fmt.Errorf("incomplete listing of %s: no usable properties for %q (%s)", current, r.Href, strings.TrimSpace(r.Status))
 				}
 				ref, err := url.Parse(r.Href)
 				if err != nil {
@@ -430,22 +470,32 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 				}
 				href := base.ResolveReference(ref).String()
 				if sameURL(href, current) {
+					if prop.Resource.Collection == nil {
+						return "", fmt.Errorf("remote path is no longer a folder: %s", current)
+					}
+					sawSelf = true
 					continue
 				}
 				rel, err := relativeURL(root, href)
 				if err != nil {
 					return "", err
 				}
+				if isTempName(rel) {
+					continue
+				}
 				excluded, descend := excludedPath(rel, rules)
-				if r.Props[0].Prop.Resource.Collection != nil {
+				if prop.Resource.Collection != nil {
 					if excluded && !descend {
 						continue
 					}
 					remoteDirs[rel] = true
 					queue = append(queue, ensureSlash(href))
 				} else if !excluded {
-					remote[rel] = remoteFile{href, rel, r.Props[0].Prop.ETag}
+					remote[rel] = remoteFile{href, rel, prop.ETag}
 				}
+			}
+			if !sawSelf {
+				return "", fmt.Errorf("incomplete listing of %s: server did not describe the folder itself", current)
 			}
 		}
 	}
@@ -517,6 +567,10 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 			return "", statErr
 		}
+		before := fileSnap{}
+		if exists {
+			before = fileSnap{true, info.Size(), info.ModTime().UnixNano()}
+		}
 		if exists && info.Mode()&os.ModeSymlink != 0 {
 			return "", fmt.Errorf("refusing symbolic link: %s", rel)
 		}
@@ -572,10 +626,14 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 				}
 			}
 			options.logf("download %s", rel)
-			if e = download(ctx, client, a, pwd, r.URL, p, r.ETag, options.transfer("Downloading", rel, checked, len(remote), -1)); e != nil {
-				return "", e
+			h, e := download(ctx, client, a, pwd, r.URL, p, r.ETag, &before, options.transfer("Downloading", rel, checked, len(remote), -1))
+			if errors.Is(e, errLocalChanged) {
+				conflicted++
+				if err := recordConflict(ctx, db, m.ID, rel, "local file changed while the remote version downloaded; both kept"); err != nil {
+					return "", err
+				}
+				continue
 			}
-			h, e := fileHash(ctx, p)
 			if e != nil {
 				return "", e
 			}
@@ -628,7 +686,15 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		}
 		if remoteChanged {
 			options.logf("download %s", rel)
-			if e = download(ctx, client, a, pwd, r.URL, p, r.ETag, options.transfer("Downloading", rel, checked, len(remote), -1)); e != nil {
+			h, e := download(ctx, client, a, pwd, r.URL, p, r.ETag, &before, options.transfer("Downloading", rel, checked, len(remote), -1))
+			if e != nil {
+				if errors.Is(e, errLocalChanged) {
+					conflicted++
+					if err := recordConflict(ctx, db, m.ID, rel, "local file changed while the remote version downloaded; both kept"); err != nil {
+						return "", err
+					}
+					continue
+				}
 				if errors.Is(e, errPrecondition) {
 					conflicted++
 					options.logf("conflict %s: remote changed during download", rel)
@@ -639,10 +705,6 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 				}
 				return "", e
 			}
-			h, e := fileHash(ctx, p)
-			if e != nil {
-				return "", e
-			}
 			if e = saveBaseline(ctx, db, m.ID, rel, r.ETag, h); e != nil {
 				return "", e
 			}
@@ -650,7 +712,8 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 			downloaded++
 		} else if localChanged {
 			options.logf("upload %s", rel)
-			if e = upload(ctx, client, a, pwd, r.URL, p, oldETag, options.transfer("Uploading", rel, checked, len(remote), info.Size())); e != nil {
+			etag, h, e := upload(ctx, client, a, pwd, r.URL, p, oldETag, options.transfer("Uploading", rel, checked, len(remote), info.Size()))
+			if e != nil {
 				if errors.Is(e, errPrecondition) {
 					conflicted++
 					options.logf("conflict %s: remote changed during upload", rel)
@@ -661,22 +724,7 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 				}
 				return "", e
 			}
-			h, e := fileHash(ctx, p)
-			if e != nil {
-				return "", e
-			}
-			if h != lh {
-				conflicted++
-				options.logf("conflict %s: local file changed during upload", rel)
-				if err := recordConflict(ctx, db, m.ID, rel, "local file changed during upload"); err != nil {
-					return "", err
-				}
-				continue
-			}
-			etag := r.ETag
-			if resp, er := head(ctx, client, a, pwd, r.URL); er == nil && resp != "" {
-				etag = resp
-			}
+			// h hashes the bytes sent, so an edit made during upload shows up as a local change next sync.
 			if e = saveBaseline(ctx, db, m.ID, rel, etag, h); e != nil {
 				return "", e
 			}
@@ -695,12 +743,26 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 			options.activity(fmt.Sprintf("Checking sync history · %d of %d", index+1, len(baseEntries)))
 		}
 		if excluded, _ := excludedPath(base.Path, rules); excluded {
+			// Forget excluded files: if they return later with their local copy gone, old history would read as a deletion.
+			if e = deleteBaseline(ctx, db, m.ID, base.Path); e != nil {
+				return "", e
+			}
+			delete(baselineByPath, base.Path)
 			continue
 		}
 		if _, ok := remote[base.Path]; ok {
 			continue
 		}
 		p := filepath.Join(local, filepath.FromSlash(base.Path))
+		// An ancestor symlink would redirect Lstat and trash outside the sync folder.
+		if dir := path.Dir(base.Path); !within(local, p) || (dir != "." && hasSymlinkComponent(local, dir)) {
+			options.logf("conflict %s: unsafe local path", base.Path)
+			if err := recordConflict(ctx, db, m.ID, base.Path, "remote file was deleted; local path crosses a symbolic link, file preserved"); err != nil {
+				return "", err
+			}
+			conflicted++
+			continue
+		}
 		info, statErr := os.Lstat(p)
 		if errors.Is(statErr, os.ErrNotExist) {
 			if e = deleteBaseline(ctx, db, m.ID, base.Path); e != nil {
@@ -721,6 +783,42 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 				return "", err
 			}
 			conflicted++
+			continue
+		}
+		if d, ok := decisions[base.Path]; ok {
+			forgetResolution(m.ID, base.Path)
+			match, er := d.matchesReview(ctx, "", p)
+			if er != nil {
+				return "", er
+			}
+			if !match {
+				if err := recordConflict(ctx, db, m.ID, base.Path, "changed since you reviewed it; review again"); err != nil {
+					return "", err
+				}
+				conflicted++
+				continue
+			}
+			if d.action == resolveKeepRemote {
+				// The server deletion wins: trash the local copy.
+				if er = trashItem(p); er != nil {
+					if err := recordConflict(ctx, db, m.ID, base.Path, "local file could not be moved to trash: "+er.Error()); err != nil {
+						return "", err
+					}
+					conflicted++
+					continue
+				}
+				options.logf("move to trash %s", base.Path)
+			} else {
+				options.logf("resolve %s: upload local as new file", base.Path)
+			}
+			// Keep local and keep both forget the history; the upload pass sends the file as new.
+			if er = deleteBaseline(ctx, db, m.ID, base.Path); er != nil {
+				return "", er
+			}
+			delete(baselineByPath, base.Path)
+			if err := clearConflict(ctx, db, m.ID, base.Path); err != nil {
+				return "", err
+			}
 			continue
 		}
 		h, er := fileHash(ctx, p)
@@ -807,6 +905,14 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 			return er
 		}
 		rel = filepath.ToSlash(rel)
+		if isTempName(rel) {
+			// Partial download left by an interrupted run. The mapping lock means no transfer owns it.
+			if !d.IsDir() {
+				_ = os.Remove(p)
+				return nil
+			}
+			return filepath.SkipDir
+		}
 		if excluded, descend := excludedPath(rel, rules); excluded {
 			if d.IsDir() && !descend {
 				return filepath.SkipDir
@@ -822,13 +928,8 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		if _, ok := remote[rel]; ok {
 			return nil
 		}
-		oldHash := baselineByPath[rel].Hash
-		if oldHash != "" {
-			options.logf("conflict %s: local file preserved after remote deletion", rel)
-			if err := recordConflict(ctx, db, m.ID, rel, "remote file was deleted; local file preserved"); err != nil {
-				return err
-			}
-			conflicted++
+		if _, known := baselineByPath[rel]; known {
+			// The history pass above already trashed it or recorded its conflict, once, with its own reason.
 			return nil
 		}
 		newFiles = append(newFiles, rel)
@@ -852,16 +953,13 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		if hasSymlinkComponent(local, rel) {
 			return "", fmt.Errorf("unsafe upload path: %s", rel)
 		}
-		beforeHash, er := fileHash(ctx, p)
-		if er != nil {
-			return "", er
-		}
 		info, er := os.Lstat(p)
 		if er != nil {
 			return "", er
 		}
 		options.logf("upload %s", rel)
-		if er = upload(ctx, client, a, pwd, target, p, "*", options.transfer("Uploading", rel, index+1, len(newFiles), info.Size())); er != nil {
+		etag, h, er := upload(ctx, client, a, pwd, target, p, "*", options.transfer("Uploading", rel, index+1, len(newFiles), info.Size()))
+		if er != nil {
 			if errors.Is(er, errPrecondition) {
 				options.logf("conflict %s: remote file already exists", rel)
 				if err := recordConflict(ctx, db, m.ID, rel, "remote file already exists"); err != nil {
@@ -870,22 +968,6 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 				conflicted++
 				continue
 			}
-			return "", er
-		}
-		h, er := fileHash(ctx, p)
-		if er != nil {
-			return "", er
-		}
-		if h != beforeHash {
-			options.logf("conflict %s: local file changed during upload", rel)
-			if err := recordConflict(ctx, db, m.ID, rel, "local file changed during upload"); err != nil {
-				return "", err
-			}
-			conflicted++
-			continue
-		}
-		etag, er := head(ctx, client, a, pwd, target)
-		if er != nil {
 			return "", er
 		}
 		if er = saveBaseline(ctx, db, m.ID, rel, etag, h); er != nil {
@@ -898,7 +980,6 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		uploaded++
 	}
 	message = fmt.Sprintf("%d files listed · %d downloaded, %d uploaded, %d conflicts", len(remote), downloaded, uploaded, conflicted)
-	clearPending(ctx, db, m.ID)
 	return message, nil
 }
 
@@ -1002,11 +1083,55 @@ func propfind(ctx context.Context, c *http.Client, a Account, pwd []byte, target
 	if res.StatusCode != 207 {
 		return nil, fmt.Errorf("PROPFIND %s: %s", target, res.Status)
 	}
-	var data davMulti
-	if e = xml.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(&data); e != nil {
-		return nil, e
+	return decodeMultistatus(res.Body)
+}
+
+// Resource limits for one directory listing. The body streams, so the total size is unbounded;
+// each entry and the entry count are not.
+const (
+	maxListingEntryBytes = 1 << 20
+	maxListingEntries    = 5_000_000
+)
+
+type entryLimit struct {
+	r io.Reader
+	n int64
+}
+
+func (l *entryLimit) Read(p []byte) (int, error) {
+	n, err := l.r.Read(p)
+	l.n += int64(n)
+	if l.n > maxListingEntryBytes {
+		return n, fmt.Errorf("directory listing entry larger than %s", formatBytes(maxListingEntryBytes))
 	}
-	return data.Responses, nil
+	return n, err
+}
+
+// decodeMultistatus reads responses one at a time, so a very large folder needs no single large buffer.
+func decodeMultistatus(r io.Reader) ([]davResponse, error) {
+	lim := &entryLimit{r: r}
+	dec := xml.NewDecoder(lim)
+	var out []davResponse
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if se, ok := tok.(xml.StartElement); ok && se.Name.Local == "response" {
+			var resp davResponse
+			if err := dec.DecodeElement(&resp, &se); err != nil {
+				return nil, err
+			}
+			if len(out) >= maxListingEntries {
+				return nil, fmt.Errorf("directory has more than %d entries", maxListingEntries)
+			}
+			out = append(out, resp)
+			lim.n = 0
+		}
+	}
 }
 func fetchRemote(parent context.Context, c *http.Client, a Account, pwd []byte, remote, etag string, dst io.Writer, progress func(int64, int64, bool)) error {
 	ctx, touch, done := stallGuard(parent)
@@ -1038,48 +1163,95 @@ func fetchRemote(parent context.Context, c *http.Client, a Account, pwd []byte, 
 	return stalled(e, parent, ctx)
 }
 
-func download(ctx context.Context, c *http.Client, a Account, pwd []byte, remote, local, etag string, progress func(int64, int64, bool)) error {
-	if e := os.MkdirAll(filepath.Dir(local), 0700); e != nil {
-		return e
+// tempPrefix marks the client's own partial downloads. Sync never uploads or downloads such names.
+const tempPrefix = ".gfsync-"
+
+func isTempName(rel string) bool {
+	return strings.HasPrefix(path.Base(filepath.ToSlash(rel)), tempPrefix)
+}
+
+// errLocalChanged means the destination changed while its replacement downloaded.
+var errLocalChanged = errors.New("local file changed during download")
+
+// fileSnap records what a destination looked like when the sync decided to replace it.
+type fileSnap struct {
+	exists bool
+	size   int64
+	mtime  int64
+}
+
+func snapOf(p string) (fileSnap, error) {
+	info, err := os.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return fileSnap{}, nil
 	}
-	f, e := os.CreateTemp(filepath.Dir(local), ".gfsync-*")
+	if err != nil {
+		return fileSnap{}, err
+	}
+	return fileSnap{true, info.Size(), info.ModTime().UnixNano()}, nil
+}
+
+// download fetches into a temp file and renames it over local. When before is set, the rename
+// happens only if local still matches it; otherwise the temp file is dropped and errLocalChanged
+// returned, leaving both versions intact (local on disk, remote on the server).
+// It returns the hash of the bytes received.
+func download(ctx context.Context, c *http.Client, a Account, pwd []byte, remote, local, etag string, before *fileSnap, progress func(int64, int64, bool)) (string, error) {
+	if e := os.MkdirAll(filepath.Dir(local), 0700); e != nil {
+		return "", e
+	}
+	f, e := os.CreateTemp(filepath.Dir(local), tempPrefix+"*")
 	if e != nil {
-		return e
+		return "", e
 	}
 	name := f.Name()
 	defer os.Remove(name)
-	e = fetchRemote(ctx, c, a, pwd, remote, etag, f, progress)
+	digest := sha256.New()
+	e = fetchRemote(ctx, c, a, pwd, remote, etag, io.MultiWriter(f, digest), progress)
 	if e == nil {
 		e = f.Sync()
 	}
 	ce := f.Close()
 	if e != nil {
-		return e
+		return "", e
 	}
 	if ce != nil {
-		return ce
+		return "", ce
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return "", ctx.Err()
 	}
-	return os.Rename(name, local)
+	if before != nil {
+		now, err := snapOf(local)
+		if err != nil {
+			return "", err
+		}
+		if now != *before {
+			return "", errLocalChanged
+		}
+	}
+	// shortcut: a write landing between this check and the rename is still lost; close it with a cross-process lock plus renameat2(RENAME_NOREPLACE) if that ever matters.
+	return hex.EncodeToString(digest.Sum(nil)), os.Rename(name, local)
 }
-func upload(parent context.Context, c *http.Client, a Account, pwd []byte, remote, local, etag string, progress func(int64, int64, bool)) error {
+
+// upload sends the file and returns the ETag from the PUT response and the hash of the bytes sent.
+// Both describe exactly the version the server stored, so the baseline cannot name another writer's version.
+func upload(parent context.Context, c *http.Client, a Account, pwd []byte, remote, local, etag string, progress func(int64, int64, bool)) (string, string, error) {
 	f, e := os.Open(local)
 	if e != nil {
-		return e
+		return "", "", e
 	}
 	defer f.Close()
 	info, e := f.Stat()
 	if e != nil {
-		return e
+		return "", "", e
 	}
 	ctx, touch, done := stallGuard(parent)
 	defer done()
-	reader := &progressReader{r: f, total: info.Size(), cb: progress, touch: touch}
+	digest := sha256.New()
+	reader := &progressReader{r: io.TeeReader(f, digest), total: info.Size(), cb: progress, touch: touch}
 	req, e := http.NewRequestWithContext(ctx, http.MethodPut, remote, io.NopCloser(reader))
 	if e != nil {
-		return e
+		return "", "", e
 	}
 	req.SetBasicAuth(a.Username, string(pwd))
 	req.ContentLength = info.Size()
@@ -1090,19 +1262,29 @@ func upload(parent context.Context, c *http.Client, a Account, pwd []byte, remot
 	}
 	res, e := c.Do(req)
 	if e != nil {
-		return stalled(e, parent, ctx)
+		return "", "", stalled(e, parent, ctx)
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusPreconditionFailed {
-		return errPrecondition
+		return "", "", errPrecondition
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("PUT %s: %s", remote, res.Status)
+		return "", "", fmt.Errorf("PUT %s: %s", remote, res.Status)
+	}
+	if reader.n != info.Size() {
+		return "", "", fmt.Errorf("PUT %s: file changed size during upload", remote)
 	}
 	if progress != nil {
 		progress(reader.n, reader.total, true)
 	}
-	return nil
+	newETag := res.Header.Get("ETag")
+	if newETag == "" {
+		// shortcut: a server that omits the PUT ETag gets a separate HEAD, which can name another writer's version; upgrade by requiring the header.
+		if newETag, e = head(ctx, c, a, pwd, remote); e != nil {
+			return "", "", e
+		}
+	}
+	return newETag, hex.EncodeToString(digest.Sum(nil)), nil
 }
 
 // cliMode is set by runCLI. The CLI has no GUI event loop, and mygo's trash call waits for one forever.
@@ -1177,7 +1359,27 @@ func recordConflict(ctx context.Context, db *sql.DB, id, rel, reason string) err
 	return err
 }
 func clearConflict(ctx context.Context, db *sql.DB, id, rel string) error {
+	if _, err := db.ExecContext(ctx, "DELETE FROM conflict_versions WHERE mapping_id=? AND path=?", id, rel); err != nil {
+		return err
+	}
 	_, err := db.ExecContext(ctx, "DELETE FROM conflicts WHERE mapping_id=? AND path=?", id, rel)
+	return err
+}
+
+// recordConflictAt records a conflict together with the versions the user will review:
+// the server ETag and the hash of the local file ("" when absent). A decision applies only
+// while both still match.
+func recordConflictAt(ctx context.Context, db *sql.DB, id, rel, reason, etag, localPath string) error {
+	hash := ""
+	if info, err := os.Lstat(localPath); err == nil && info.Mode().IsRegular() {
+		if hash, err = fileHash(ctx, localPath); err != nil {
+			return err
+		}
+	}
+	if err := recordConflict(ctx, db, id, rel, reason); err != nil {
+		return err
+	}
+	_, err := db.ExecContext(ctx, "INSERT OR REPLACE INTO conflict_versions(mapping_id,path,etag,hash) VALUES(?,?,?,?)", id, rel, etag, hash)
 	return err
 }
 

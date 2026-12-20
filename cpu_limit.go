@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 )
 
@@ -12,12 +13,14 @@ import (
 var cpuLevels = map[string]int{"low": 25, "normal": 50, "high": 80}
 
 // cpuPercent is the active limit. 100 means no limit.
-var cpuPercent = cpuLevels["normal"]
+var cpuPercent atomic.Int64
+
+func init() { cpuPercent.Store(int64(cpuLevels["normal"])) }
 
 // cpuPause sleeps after `work` of CPU time so busy time stays near cpuPercent of wall time.
 // shortcut: per-chunk sleep, so very short chunks are limited less precisely; upgrade to a windowed budget if that matters.
 func cpuPause(work time.Duration) {
-	p := cpuPercent
+	p := int(cpuPercent.Load())
 	if p <= 0 || p >= 100 {
 		return
 	}
@@ -61,6 +64,6 @@ func (Service) SetCPULevel(level string) error {
 	desktop.Lock()
 	desktop.cpuLevel = level
 	desktop.Unlock()
-	cpuPercent = cpuLevels[level]
+	cpuPercent.Store(int64(cpuLevels[level]))
 	return nil
 }

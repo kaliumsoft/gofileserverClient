@@ -74,10 +74,11 @@ func (Service) RemoteSubfolders(mappingID, rel string) ([]FolderNode, error) {
 	}
 	nodes := []FolderNode{}
 	for _, row := range rows {
-		if len(row.Props) == 0 {
-			continue
+		prop, ok := row.prop()
+		if !ok {
+			return nil, errors.New("incomplete folder listing from server")
 		}
-		isDir := row.Props[0].Prop.Resource.Collection != nil
+		isDir := prop.Resource.Collection != nil
 		child, err := base.Parse(row.Href)
 		if err != nil {
 			return nil, err
@@ -96,7 +97,8 @@ func (Service) RemoteSubfolders(mappingID, rel string) ([]FolderNode, error) {
 		if !isDir {
 			// Only root files are listed. Files in subfolders follow their folder's selection.
 			if rel == "" {
-				nodes = append(nodes, FolderNode{Rel: name, Name: name, Checked: true, File: true})
+				excluded, _ := excludedPath(name, m.Exclusions)
+				nodes = append(nodes, FolderNode{Rel: name, Name: name, Checked: !excluded, File: true})
 			}
 			continue
 		}
@@ -132,14 +134,16 @@ func (Service) SaveFolderSelection(mappingID string, nodes []FolderNode) ([]stri
 	if len(ms) == 0 {
 		return nil, errors.New("sync folder not found")
 	}
+	// A root file rule is anchored ("/name"); a folder rule is not. Same-named file and folder rules stay apart.
 	known := map[string]bool{}
 	for _, n := range nodes {
-		known[n.Rel] = true
+		known[ruleKey(n.Rel, n.File)] = true
 	}
 	var rules []string
 	for _, r := range ms[0].Exclusions {
-		base := strings.TrimPrefix(strings.TrimSuffix(strings.TrimPrefix(r, "!"), "/"), "/")
-		if !known[base] {
+		body := strings.TrimSuffix(strings.TrimPrefix(r, "!"), "/")
+		anchored := strings.HasPrefix(body, "/")
+		if !known[ruleKey(strings.TrimPrefix(body, "/"), anchored)] {
 			rules = append(rules, r)
 		}
 	}
@@ -148,6 +152,13 @@ func (Service) SaveFolderSelection(mappingID string, nodes []FolderNode) ([]stri
 		return nil, err
 	}
 	return unselectedLocal(ms[0].Local, nodes), nil
+}
+
+func ruleKey(rel string, file bool) string {
+	if file {
+		return "/" + rel
+	}
+	return rel
 }
 
 // selectionRules turns checkbox state into exclusion rules, ancestors first.

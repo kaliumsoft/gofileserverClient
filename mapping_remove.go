@@ -21,19 +21,27 @@ func (Service) RemoveMapping(id string, trashLocal bool) error {
 	if err != nil {
 		return err
 	}
-	stopRunning(id)
-	if !mappingLock(id).TryLock() {
-		return errors.New("sync or account change in progress, retry when finished")
+	if len(ms) != 1 {
+		return errors.New("sync folder not found")
 	}
-	defer mappingLock(id).Unlock()
+	stopRunning(id)
+	unlock, err := tryLockMapping(id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	stopWatch(id)
 	db, err := openDB(ctx)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	if err := transaction(ctx, db, []statement{{SQL: "DELETE FROM mappings WHERE id=?", Args: []any{id}}}); err != nil {
+	res, err := db.ExecContext(ctx, "DELETE FROM mappings WHERE id=?", id)
+	if err != nil {
 		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n != 1 {
+		return errors.New("sync folder not found")
 	}
 	desktop.Lock()
 	delete(desktop.status, id)
@@ -95,14 +103,73 @@ func (Service) TrashExcludedFolders(mappingID string, rels []string) error {
 	if len(ms) == 0 {
 		return errors.New("sync folder not found")
 	}
-	var paths []string
+	global, err := (Service{}).GlobalExclusions()
+	if err != nil {
+		return err
+	}
+	rules := append(strings.Split(global, "\n"), ms[0].Exclusions...)
+	var paths, purge []string
 	for _, rel := range rels {
-		if rel == "" || !filepath.IsLocal(rel) {
+		rel = filepath.ToSlash(rel)
+		if rel == "" || !filepath.IsLocal(filepath.FromSlash(rel)) {
 			return errors.New("invalid folder path " + rel)
 		}
-		paths = append(paths, filepath.Join(ms[0].Local, rel))
+		p := filepath.Join(ms[0].Local, filepath.FromSlash(rel))
+		if !within(ms[0].Local, p) || hasSymlinkComponent(ms[0].Local, rel) {
+			return errors.New("folder path crosses a symbolic link: " + rel)
+		}
+		// Judge by the saved rules, not by what the caller believes: the folder must be excluded
+		// and must not hold anything the rules re-include.
+		if excluded, _ := excludedPath(rel, rules); !excluded || hasIncludedDescendant(rel, rules) {
+			continue
+		}
+		paths = append(paths, p)
+		purge = append(purge, rel)
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	// Serialize with sync, then forget the history of what is about to disappear. Otherwise
+	// re-enabling the folder would read the missing local copies as deletions and delete the server copies.
+	unlock, err := tryLockMapping(mappingID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := forgetHistory(ctx, mappingID, purge); err != nil {
+		return err
 	}
 	return trashRemovedFolders(ctx, paths, mappingID)
+}
+
+// hasIncludedDescendant reports whether a "!" rule re-includes something below rel.
+func hasIncludedDescendant(rel string, rules []string) bool {
+	for _, r := range rules {
+		if body, ok := strings.CutPrefix(r, "!"); ok && strings.HasPrefix(strings.TrimPrefix(body, "/"), rel+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// forgetHistory drops baseline, hash cache and conflict rows for each folder and everything under it.
+func forgetHistory(ctx context.Context, mappingID string, rels []string) error {
+	db, err := openMappingDB(ctx, mappingID)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var statements []statement
+	for _, rel := range rels {
+		prefix := rel + "/"
+		for _, table := range []string{"baseline", "filestat", "conflicts", "conflict_versions"} {
+			statements = append(statements, statement{
+				SQL:  "DELETE FROM " + table + " WHERE mapping_id=? AND (path=? OR substr(path,1,?)=?)",
+				Args: []any{mappingID, rel, len(prefix), prefix},
+			})
+		}
+	}
+	return transaction(ctx, db, statements)
 }
 
 // unselectedLocal lists the top-most unselected folders that exist under local.
@@ -118,9 +185,14 @@ func unselectedLocal(local string, nodes []FolderNode) []string {
 	}
 	var top []string
 	for _, rel := range excluded {
-		if !slices.ContainsFunc(excluded, func(o string) bool { return strings.HasPrefix(rel, o+"/") }) {
-			top = append(top, rel)
+		if slices.ContainsFunc(excluded, func(o string) bool { return strings.HasPrefix(rel, o+"/") }) {
+			continue
 		}
+		// Trashing an ancestor would also trash a selected descendant.
+		if slices.ContainsFunc(nodes, func(n FolderNode) bool { return n.Checked && strings.HasPrefix(n.Rel, rel+"/") }) {
+			continue
+		}
+		top = append(top, rel)
 	}
 	return top
 }

@@ -8,7 +8,7 @@ import (
 
 // Removing a paused folder must fail only while that folder or its server is busy.
 func TestRemoveMappingBusyScope(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	ctx := context.Background()
 	old := davClient
 	defer func() { davClient = old }()

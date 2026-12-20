@@ -10,7 +10,7 @@ import (
 )
 
 func TestResolveConflictThroughQueue(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	ctx := context.Background()
 	old := davClient
 	defer func() { davClient = old }()
@@ -18,7 +18,7 @@ func TestResolveConflictThroughQueue(t *testing.T) {
 		switch r.Method {
 		case "PROPFIND":
 			w.WriteHeader(207)
-			w.Write([]byte(`<multistatus xmlns="DAV:"><response><href>file.txt</href><propstat><prop><getetag>"one"</getetag></prop></propstat></response></multistatus>`))
+			w.Write([]byte(`<multistatus xmlns="DAV:"><response><href>./</href><propstat><prop><resourcetype><collection/></resourcetype></prop></propstat></response><response><href>file.txt</href><propstat><prop><getetag>"one"</getetag></prop></propstat></response></multistatus>`))
 		case "GET":
 			w.Write([]byte("server"))
 		case "PUT":

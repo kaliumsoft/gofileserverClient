@@ -8,7 +8,7 @@ import (
 
 // A running sync holds its server's read lock. Adding an account and a folder must still work.
 func TestAddWhileSyncRunning(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	ctx := context.Background()
 	old := davClient
 	defer func() { davClient = old }()

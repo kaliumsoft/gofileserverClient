@@ -159,7 +159,7 @@ func main() {
 		log.Fatal(err)
 	}
 	desktop.cpuLevel = cpuLevel
-	cpuPercent = cpuLevels[cpuLevel]
+	cpuPercent.Store(int64(cpuLevels[cpuLevel]))
 	mygo.Bind(Service{})
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{Title: "GoFileServer Sync", Width: 900, Height: 720})

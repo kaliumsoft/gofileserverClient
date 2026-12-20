@@ -3,7 +3,7 @@ package main
 import "testing"
 
 func TestSaveAnchoredRootFileRule(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	if err := (Service{}).SaveExclusions("", "/notes.txt"); err != nil {
 		t.Fatalf("anchored root file rule rejected: %v", err)
 	}

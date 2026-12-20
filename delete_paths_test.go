@@ -14,7 +14,7 @@ const testRootResponse = `<response><href>/remote.php/dav/files/test/test/</href
 // entries are extra PROPFIND responses (files in the root). deleted collects DELETE paths.
 func setupDeleteTest(t *testing.T, entries string, deleted *[]string) (Mapping, Account, string) {
 	t.Helper()
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	ctx := context.Background()
 	old := davClient
 	t.Cleanup(func() { davClient = old })

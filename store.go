@@ -171,6 +171,7 @@ func openMappingDB(ctx context.Context, id string) (*sql.DB, error) {
 		`CREATE TABLE IF NOT EXISTS exclusions(mapping_id TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
 		`CREATE TABLE IF NOT EXISTS sync_pending(mapping_id TEXT PRIMARY KEY,requested_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
 		`CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY,value TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS conflict_versions(mapping_id TEXT NOT NULL,path TEXT NOT NULL,etag TEXT NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
 		`CREATE TABLE IF NOT EXISTS filestat(mapping_id TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL,mtime INTEGER NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
 	} {
 		if _, err = db.ExecContext(ctx, q); err != nil {
@@ -334,14 +335,6 @@ func setPaused(ctx context.Context, id string, paused bool) error {
 	return e
 }
 
-func recordPending(ctx context.Context, db *sql.DB, id string) error {
-	_, e := db.ExecContext(ctx, "INSERT OR IGNORE INTO sync_pending(mapping_id) VALUES(?)", id)
-	return e
-}
-func clearPending(ctx context.Context, db *sql.DB, id string) {
-	_, _ = db.ExecContext(ctx, "DELETE FROM sync_pending WHERE mapping_id=?", id)
-}
-
 type baselineEntry struct{ Path, ETag, Hash string }
 
 func baselineEntries(ctx context.Context, db *sql.DB, id string) ([]baselineEntry, error) {
@@ -358,28 +351,6 @@ func baselineEntries(ctx context.Context, db *sql.DB, id string) ([]baselineEntr
 func deleteBaseline(ctx context.Context, db *sql.DB, id, rel string) error {
 	_, e := db.ExecContext(ctx, "DELETE FROM baseline WHERE mapping_id=? AND path=?", id, rel)
 	return e
-}
-func pendingMappings(ctx context.Context) ([]string, error) {
-	ms, e := mappings(ctx)
-	if e != nil {
-		return nil, e
-	}
-	var out []string
-	for _, m := range ms {
-		db, err := openMappingDB(ctx, m.ID)
-		if err != nil {
-			return nil, err
-		}
-		r, err := queryRows(ctx, db, "SELECT mapping_id FROM sync_pending")
-		db.Close()
-		if err != nil {
-			return nil, err
-		}
-		if len(r) > 0 {
-			out = append(out, m.ID)
-		}
-	}
-	return out, nil
 }
 func conflicts(ctx context.Context) ([]Conflict, error) {
 	ms, e := mappings(ctx)
@@ -692,10 +663,11 @@ func saveMapping(ctx context.Context, editing, accountID, remotePath, local stri
 	defer mappingMu.Unlock()
 	// Adding a folder touches no running sync, so only edits wait, and only for their own folder.
 	if editing != "" {
-		if !mappingLock(editing).TryLock() {
-			return errors.New("sync or account change in progress, retry when finished")
+		unlock, err := tryLockMapping(editing)
+		if err != nil {
+			return err
 		}
-		defer mappingLock(editing).Unlock()
+		defer unlock()
 	}
 	abs, e := filepath.Abs(strings.TrimSpace(local))
 	if e != nil || strings.TrimSpace(local) == "" {
@@ -715,7 +687,16 @@ func saveMapping(ctx context.Context, editing, accountID, remotePath, local stri
 	if e != nil {
 		return e
 	}
-	if within(dataDir, abs) || within(abs, dataDir) {
+	// Compare real locations: a symbolic link in any existing ancestor can point into app data.
+	realAbs, e := resolveExisting(abs)
+	if e != nil {
+		return e
+	}
+	realData, e := resolveExisting(dataDir)
+	if e != nil {
+		return e
+	}
+	if within(dataDir, abs) || within(abs, dataDir) || within(realData, realAbs) || within(realAbs, realData) {
 		return errors.New("local sync folder cannot contain or be inside app data")
 	}
 	all, e := mappings(ctx)
@@ -728,8 +709,12 @@ func saveMapping(ctx context.Context, editing, accountID, remotePath, local stri
 			old = &m
 			continue
 		}
-		a, _ := filepath.Rel(m.Local, abs)
-		b, _ := filepath.Rel(abs, m.Local)
+		other, _ := resolveExisting(m.Local)
+		if other == "" {
+			other = m.Local
+		}
+		a, _ := filepath.Rel(other, realAbs)
+		b, _ := filepath.Rel(realAbs, other)
 		if a == "." || b == "." || (!strings.HasPrefix(a, ".."+string(filepath.Separator)) && a != "..") || (!strings.HasPrefix(b, ".."+string(filepath.Separator)) && b != "..") {
 			return errors.New("local sync folders cannot overlap")
 		}
@@ -775,6 +760,28 @@ func saveMapping(ctx context.Context, editing, accountID, remotePath, local stri
 	}
 	_, e = db.ExecContext(ctx, "INSERT INTO mappings(id,account_id,remote,local) VALUES(?,?,?,?)", id, accountID, remote, abs)
 	return e
+}
+
+// resolveExisting resolves symbolic links in the longest existing prefix of p and re-appends the rest.
+func resolveExisting(p string) (string, error) {
+	rest := ""
+	for cur := p; ; {
+		if _, err := os.Lstat(cur); err == nil {
+			real, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(real, rest), nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p, nil
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
 }
 
 func remoteFolderURL(account Account, relative string) (string, error) {

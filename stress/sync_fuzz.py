@@ -483,7 +483,7 @@ class Fuzzer:
             if p.poll() is None:
                 p.send_signal(signal.SIGKILL)
             out, _ = p.communicate()
-            return -9, out
+            return p.returncode, out  # -SIGKILL only if the kill landed; otherwise the real exit status
         r = subprocess.run(cmd, env=self.cli_env(), stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True, timeout=self.a.sync_timeout)
         return r.returncode, r.stdout
@@ -560,8 +560,12 @@ class Fuzzer:
             t0 = time.time()
             rc, out = self.sync(kill_after=kill)
             if kill is not None:
-                ops.append(f"killed-sync after {kill:.1f}s")
-                rc, out = self.sync()
+                if rc == -signal.SIGKILL:
+                    ops.append(f"killed-sync after {kill:.1f}s")
+                    rc, out = self.sync()
+                else:
+                    # The sync ended before the kill: no interruption happened, and its result stands.
+                    ops.append(f"sync finished before kill at {kill:.1f}s (rc={rc})")
             elapsed = time.time() - t0
             problems = self.verify()
             leftovers = self.temp_leftovers()

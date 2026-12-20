@@ -1,5 +1,3 @@
-//go:build linux
-
 package main
 
 import (
@@ -7,26 +5,14 @@ import (
 	"errors"
 	"github.com/egoist/mygo"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-type mockDAV http.HandlerFunc
-
-func (handler mockDAV) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Body != nil {
-		defer req.Body.Close()
-	}
-	w := httptest.NewRecorder()
-	handler(w, req)
-	return w.Result(), nil
-}
-
 func TestAccountAndFolderSelection(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	ctx := context.Background()
 	const server = "https://files.example.org"
 	oldClient := davClient
@@ -69,7 +55,7 @@ func TestAccountAndFolderSelection(t *testing.T) {
 			return
 		}
 		w.WriteHeader(207)
-		w.Write([]byte(`<multistatus xmlns="DAV:"><response><href>/</href></response></multistatus>`))
+		w.Write([]byte(`<multistatus xmlns="DAV:"><response><href>./</href><propstat><prop><resourcetype><collection/></resourcetype></prop></propstat></response></multistatus>`))
 	})}
 	must := func(err error) {
 		t.Helper()
@@ -293,7 +279,7 @@ func TestStopSync(t *testing.T) {
 }
 
 func TestMissingFolderAndFreshDatabase(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	ctx := context.Background()
 	old := davClient
 	defer func() { davClient = old }()
@@ -302,7 +288,7 @@ func TestMissingFolderAndFreshDatabase(t *testing.T) {
 		switch r.Method {
 		case "PROPFIND":
 			w.WriteHeader(207)
-			w.Write([]byte(`<multistatus xmlns="DAV:"><response><href>file.txt</href><propstat><prop><getetag>"one"</getetag></prop></propstat></response></multistatus>`))
+			w.Write([]byte(`<multistatus xmlns="DAV:"><response><href>./</href><propstat><prop><resourcetype><collection/></resourcetype></prop></propstat></response><response><href>file.txt</href><propstat><prop><getetag>"one"</getetag></prop></propstat></response></multistatus>`))
 		case "GET":
 			gets++
 			w.Write([]byte("original"))

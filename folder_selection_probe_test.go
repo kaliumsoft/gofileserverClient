@@ -7,7 +7,7 @@ import (
 )
 
 func TestProbeRootFileNextcloudShape(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	ctx := context.Background()
 	old := davClient
 	defer func() { davClient = old }()

@@ -141,7 +141,7 @@ func (q *syncQueue) enqueueChoice(ctx context.Context, id, action string) ([]Syn
 		if err != nil {
 			return nil, err
 		}
-		if q.running[m.ID] == nil && q.status[m.ID].State != "waiting" {
+		if q.running[m.ID] == nil && !slices.ContainsFunc(q.waiting, func(j *syncJob) bool { return j.mapping.ID == m.ID }) {
 			q.waiting = append(q.waiting, &syncJob{mapping: m, account: a, server: strings.ToLower(u.Host), missingAction: action})
 			q.status[m.ID] = SyncUpdate{m.ID, "waiting", "Waiting"}
 		}
