@@ -50,10 +50,23 @@ var backoff = struct {
 	failures map[string]int
 }{failures: map[string]int{}}
 
+// errServerDown marks a 502, 503 or 504 answer: the server or its proxy is restarting or overloaded.
+var errServerDown = errors.New("server temporarily unavailable")
+
+// statusError turns an unexpected HTTP status into an error. Gateway and unavailable statuses
+// are retryable; the rest are real failures.
+func statusError(what, target string, res *http.Response) error {
+	switch res.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return fmt.Errorf("%w: %s %s: %s", errServerDown, what, target, res.Status)
+	}
+	return fmt.Errorf("%s %s: %s", what, target, res.Status)
+}
+
 // isConnectionLoss reports errors that mean the connection dropped, so the folder should retry.
 func isConnectionLoss(err error) bool {
 	var urlErr *url.Error
-	return errors.Is(err, errUnreachable) || errors.Is(err, errStalled) ||
+	return errors.Is(err, errUnreachable) || errors.Is(err, errServerDown) || errors.Is(err, errStalled) ||
 		errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &urlErr)
 }
 

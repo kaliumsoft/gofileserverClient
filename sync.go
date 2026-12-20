@@ -290,13 +290,43 @@ func syncOneMapping(ctx context.Context, m Mapping, as []Account, options syncOp
 	if a == nil {
 		return SyncResult{}, fmt.Errorf("mapping %s has no account", m.ID)
 	}
-	msg, err := syncMappingWithOptions(ctx, m, *a, options)
+	msg, err := syncWithRetry(ctx, m, *a, options, board)
 	if err != nil {
 		board.set(m.ID, "failed: "+err.Error())
 		return SyncResult{m.ID, syncFailedPrefix + err.Error()}, nil
 	}
 	board.set(m.ID, "done: "+msg)
 	return SyncResult{m.ID, msg}, nil
+}
+
+// CLI retry policy for a server that drops or restarts mid-sync: wait, double, give up after the budget.
+// Finished files are kept in the baseline, so each attempt resumes where the last one stopped.
+var (
+	cliRetryBase   = 5 * time.Second
+	cliRetryMax    = 2 * time.Minute
+	cliRetryBudget = 30 * time.Minute
+)
+
+func syncWithRetry(ctx context.Context, m Mapping, a Account, options syncOptions, board *statusBoard) (string, error) {
+	start := time.Now()
+	delay := cliRetryBase
+	for {
+		msg, err := syncMappingWithOptions(ctx, m, a, options)
+		if err == nil || !isConnectionLoss(err) || ctx.Err() != nil || time.Since(start)+delay > cliRetryBudget {
+			return msg, err
+		}
+		text := fmt.Sprintf("server unavailable (%v); retrying in %s", err, delay)
+		board.set(m.ID, text)
+		if options.output != nil && board == nil {
+			fmt.Fprintf(options.output, "%s: %s\n", m.RemoteLabel, text)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, cliRetryMax)
+	}
 }
 
 // syncFailedPrefix marks a folder whose sync failed; the CLI exits non-zero when it sees one.
@@ -1081,7 +1111,7 @@ func propfind(ctx context.Context, c *http.Client, a Account, pwd []byte, target
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 207 {
-		return nil, fmt.Errorf("PROPFIND %s: %s", target, res.Status)
+		return nil, statusError("PROPFIND", target, res)
 	}
 	return decodeMultistatus(res.Body)
 }
@@ -1153,7 +1183,7 @@ func fetchRemote(parent context.Context, c *http.Client, a Account, pwd []byte, 
 		return errPrecondition
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("GET %s: %s", remote, res.Status)
+		return statusError("GET", remote, res)
 	}
 	reader := &progressReader{r: res.Body, total: res.ContentLength, cb: progress, touch: touch}
 	_, e = io.Copy(dst, reader)
@@ -1269,7 +1299,7 @@ func upload(parent context.Context, c *http.Client, a Account, pwd []byte, remot
 		return "", "", errPrecondition
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return "", "", fmt.Errorf("PUT %s: %s", remote, res.Status)
+		return "", "", statusError("PUT", remote, res)
 	}
 	if reader.n != info.Size() {
 		return "", "", fmt.Errorf("PUT %s: file changed size during upload", remote)
@@ -1320,7 +1350,7 @@ func deleteRemote(ctx context.Context, c *http.Client, a Account, pwd []byte, re
 		return nil
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("DELETE %s: %s", remote, res.Status)
+		return statusError("DELETE", remote, res)
 	}
 	return nil
 }
