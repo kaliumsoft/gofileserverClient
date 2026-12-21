@@ -1,6 +1,9 @@
 # GoFileServer Sync
 
-Desktop and CLI client built in Go with [MyGo](../mygo). The UI uses MyGo's
+[Website](https://mbartsch.github.io/gofileserverClient/) · [Downloads](https://github.com/mbartsch/gofileserverClient/releases/latest)
+
+Desktop and CLI client for [GoFileServer](https://github.com/mbartsch/goFileServer),
+built in Go with [MyGo](https://github.com/egoist/mygo). The UI uses MyGo's
 system webview. Account passwords use MyGo's OS credential vault and never
 enter the SQLite database. When no OS credential vault is available, passwords
 are stored as plaintext files under the user's config directory with owner-only
@@ -20,7 +23,21 @@ CGO_ENABLED=0 go build -o gofileserver-sync .
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui" -o gofileserver-sync.exe .
 ```
 
-Linux uses GTK and WebKitGTK. Windows uses WebView2.
+Linux needs GTK 4.14 or later and WebKitGTK 6.0 (`libwebkitgtk-6.0-4` on Debian
+and Ubuntu). Windows uses WebView2.
+
+To build against a local MyGo checkout, run `go work init . ../mygo`. Do not
+commit the `go.work` file.
+
+## Release
+
+CI tests every push and builds the Linux and Windows archives. Pushing a `v*`
+tag also publishes them as a GitHub release:
+
+```sh
+git tag -a v0.1.0 -m v0.1.0
+git push origin v0.1.0
+```
 
 An optional account alias shortens the displayed remote path to `Work:Documents`.
 Edit only the alias with the password blank. CLI account commands accept
@@ -94,3 +111,7 @@ Use one pattern per line. Names like `*.tmp` match at any depth. Patterns with
 Paths accept both `/` and `\` separators. A directory rule covers its descendants. Prefix a rule with `!` to include a
 match again. For example, exclude `reports` globally and add
 `!reports/final.pdf` to one folder. Changes apply on the next sync.
+
+## License
+
+[AGPL-3.0](LICENSE)

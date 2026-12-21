@@ -1,3 +1,11 @@
 /gofileserver-sync
 /gofileserver-sync.exe
-/.omc/
+/gofileserverclient
+/gofileserverclient.exe
+/dist/
+.omc/
+__pycache__/
+/HANDOVER.md
+/stress/HANDOFF.md
+/go.work
+/go.work.sum
