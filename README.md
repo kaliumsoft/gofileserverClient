@@ -1,6 +1,6 @@
 # GoFileServer Sync
 
-[Website](https://mbartsch.github.io/gofileserverClient/) · [Downloads](https://github.com/mbartsch/gofileserverClient/releases/latest)
+[Website](https://kaliumsoft.dev/gofileserverclient/) · [Downloads](https://github.com/mbartsch/gofileserverClient/releases/latest)
 
 Desktop and CLI client for [GoFileServer](https://github.com/mbartsch/goFileServer),
 built in Go with [MyGo](https://github.com/egoist/mygo). The UI uses MyGo's
