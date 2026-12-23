@@ -11,9 +11,9 @@ import (
 	"time"
 )
 
-// Temporary: one run of the packaged Mac app against the WebDAV server of the tests. Removed before the merge.
-func TestPackagedMacApp(t *testing.T) {
-	app, shots := os.Getenv("MAC_APP"), os.Getenv("MAC_SHOTS")
+// Temporary: one run of the packaged Windows program against the WebDAV server of the tests. Removed before the merge.
+func TestPackagedApp(t *testing.T) {
+	app, shots := os.Getenv("APP"), os.Getenv("SHOTS")
 	if app == "" {
 		t.Skip("no packaged app")
 	}
@@ -30,14 +30,14 @@ func TestPackagedMacApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	cli := func(stdin string, args ...string) string {
-		return run(stdin, filepath.Join(app, "Contents", "MacOS", "GoFileServer Sync"), append([]string{"--config", conf}, args...)...)
+		return run(stdin, app, append([]string{"--config", conf}, args...)...)
 	}
 	here := func() string {
 		var out []string
 		filepath.WalkDir(local, func(p string, d os.DirEntry, _ error) error {
 			if rel, _ := filepath.Rel(local, p); !d.IsDir() {
 				data, _ := os.ReadFile(p)
-				out = append(out, rel+"="+string(data))
+				out = append(out, filepath.ToSlash(rel)+"="+string(data))
 			}
 			return nil
 		})
@@ -79,37 +79,32 @@ func TestPackagedMacApp(t *testing.T) {
 	dav.put("foo.txt", "precious")
 	dav.put("docs/in.txt", "d")
 	dav.put("new.txt", "n")
-	run("", "open", "-n", app, "--args", "--config", conf)
+	gui := exec.Command(app, "--config", conf)
+	if err := gui.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ps := func(script string) { run("", "powershell", "-NoProfile", "-Command", script) }
+	shot := func(name string) {
+		ps(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; ` +
+			`$i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); ` +
+			`$i.Save('` + filepath.Join(shots, name) + `')`)
+	}
 	want := "Docs/in.txt=d Foo.txt=precious keep.txt=k new.txt=n"
 	waitFor("the app syncs at its start", func() bool { return here() == want })
-	run("", "screencapture", "-x", filepath.Join(shots, "window.png"))
+	shot("window.png")
 	if err := os.WriteFile(filepath.Join(local, "typed.txt"), []byte("typed"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	waitFor("the app sees and uploads a new file", func() bool { return dav.read("typed.txt") == "typed" })
-	time.Sleep(3 * time.Second)
-	run("", "screencapture", "-x", filepath.Join(shots, "window2.png"))
+	time.Sleep(5 * time.Second)
+	shot("window2.png")
 	t.Logf("here %q\nserver %q", here(), dav.tree())
 	if got := dav.tree(); got != "docs/ docs/in.txt foo.txt keep.txt new.txt typed.txt" {
 		t.Errorf("NOT OK: server has %s", got)
 	}
 	cli("", "conflicts")
-	home, _ := os.UserHomeDir()
-	_, err := os.Stat(filepath.Join(home, ".Trash", "gone.txt"))
-	t.Logf("gone.txt in the trash: %v", err)
-	run("", "pgrep", "-fl", "GoFileServer Sync")
-	run("", "osascript", "-e", `tell application "System Events" to get name of every window of process "GoFileServer Sync"`)
-	run("", "pkill", "-f", "GoFileServer Sync.app")
-
-	// The same app as a browser would leave it after a download.
-	loaded := filepath.Join(dir, "GoFileServer Sync.app")
-	run("", "cp", "-R", app, loaded)
-	run("", "xattr", "-r", "-w", "com.apple.quarantine", "0083;"+"65000000"+";Safari;", loaded)
-	run("", "spctl", "--assess", "-vv", loaded)
-	open := exec.Command("open", loaded)
-	if err := open.Start(); err != nil {
-		t.Log(err)
-	}
-	time.Sleep(12 * time.Second)
-	run("", "screencapture", "-x", filepath.Join(shots, "downloaded.png"))
+	ps(`(New-Object -ComObject Shell.Application).Namespace(10).Items() | ForEach-Object { 'recycle bin: ' + $_.Name }`)
+	ps(`Get-Process | Where-Object MainWindowTitle | ForEach-Object { $_.ProcessName + ': ' + $_.MainWindowTitle }`)
+	gui.Process.Kill()
+	gui.Wait()
 }
