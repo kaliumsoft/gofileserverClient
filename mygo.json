@@ -1,5 +1,10 @@
 {
   "name": "GoFileServer Sync",
   "identifier": "dev.bartsch.gofileserver-sync",
-  "out": "build"
+  "out": "build",
+  "macos": {
+    "infoPlist": {
+      "NSLocalNetworkUsageDescription": "GoFileServer Sync connects to your server, which can be in your local network."
+    }
+  }
 }

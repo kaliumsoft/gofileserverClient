@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -22,8 +23,11 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 type davResponse struct {
@@ -612,12 +616,51 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		}
 		clear(folders)
 	}
+	dirs, files := slices.Sorted(maps.Keys(remoteDirs)), slices.Sorted(maps.Keys(remote)) // parents first
+	spellings := map[string][]string{}
+	for _, rel := range slices.Concat(dirs, files) {
+		key := foldName(rel)
+		spellings[key] = append(spellings[key], rel)
+	}
+	// owner returns the name on the server that has the place of rel on this disk. A disk that ignores case has one place for
+	// "Foo.txt" and "foo.txt": it belongs to the one with a sync history, else to the first.
+	owner := func(rel string) string {
+		found := ""
+		for _, name := range spellings[foldName(rel)] {
+			if path.Dir(name) != path.Dir(rel) || (name != rel && !sameEntry(local, name, rel)) {
+				continue
+			}
+			if _, synced := baselineByPath[name]; synced || folders[name] {
+				return name
+			}
+			found = cmp.Or(found, name)
+		}
+		return cmp.Or(found, rel)
+	}
+	// serverName returns how the server writes a path that this disk may write in other upper and lower case.
+	var serverName func(string) string
+	serverName = func(rel string) string {
+		if dir := path.Dir(rel); dir != "." {
+			rel = path.Join(serverName(dir), path.Base(rel))
+		}
+		return owner(rel)
+	}
+	// A name without a place on this disk loses its history, or it would look deleted here once the other one is gone.
+	noPlace := func(rel string) error {
+		if err := forgetHistory(ctx, m.ID, []string{rel}); err != nil {
+			return err
+		}
+		return errSameName
+	}
 	// A folder both sides had after the last run and only one side has now was deleted there.
 	var goneLocally, goneRemotely []string
 	prepareFolder := func(rel string) error {
 		dir := filepath.Join(local, filepath.FromSlash(rel))
 		if !within(local, dir) || hasSymlinkComponent(local, rel) {
 			return errSpecialFile
+		}
+		if owner(rel) != rel {
+			return noPlace(rel)
 		}
 		info, err := os.Lstat(dir)
 		if errors.Is(err, os.ErrNotExist) && folders[rel] {
@@ -637,7 +680,7 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		}
 		return f.Close()
 	}
-	for _, rel := range slices.Sorted(maps.Keys(remoteDirs)) { // parents first
+	for _, rel := range dirs {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
@@ -655,6 +698,9 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		p := filepath.Join(local, filepath.FromSlash(rel))
 		if !within(local, p) || hasSymlinkComponent(local, rel) {
 			return errSpecialFile
+		}
+		if owner(rel) != rel {
+			return noPlace(rel)
 		}
 		old := baselineByPath[rel]
 		info, statErr := os.Lstat(p)
@@ -753,7 +799,7 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		downloaded++
 		return transferred(rel, r.ETag, received)
 	}
-	for rel, r := range remote {
+	for _, rel := range files {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
@@ -764,9 +810,14 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		if isHeld(rel) {
 			continue
 		}
-		if err := problem(rel, syncRemoteFile(rel, r)); err != nil {
+		if err := problem(rel, syncRemoteFile(rel, remote[rel])); err != nil {
 			return "", err
 		}
+	}
+	// Content of the files that are gone here and will be deleted on the server.
+	goneHere := map[string]bool{}
+	for _, rel := range deletions {
+		goneHere[baselineByPath[rel].Hash] = true
 	}
 	// syncDeletedRemote handles one file of the sync history that the server no longer has.
 	syncDeletedRemote := func(base baselineEntry) error {
@@ -790,6 +841,9 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		if err != nil {
 			return err
 		}
+		if _, renamed := remote[serverName(rel)]; renamed {
+			return forget() // only its case changed on the server, so this file is the one compared above
+		}
 		if d, ok := decisions[rel]; ok {
 			forgetResolution(m.ID, rel)
 			match, err := d.matchesReview(ctx, "", p)
@@ -811,12 +865,16 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 			// Keep local and keep both forget the history; the upload pass sends the file as new.
 			return forget()
 		}
+		before := stats[rel]
 		hash, err := cachedHash(ctx, db, stats, m.ID, rel, p)
 		if err != nil {
 			return err
 		}
 		if hash != base.Hash {
 			return recordConflict(rel, "remote file was deleted; local changes preserved")
+		}
+		if goneHere[hash] && before != (fileStat{info.Size(), info.ModTime().UnixNano(), hash}) {
+			return forget() // replaced by a file whose old name is deleted on the server soon: this is the last copy, so upload it as new
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -910,6 +968,10 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 				return nil
 			}
 			return filepath.SkipDir
+		}
+		// shortcut: a rename here that changes only the case is not sent to the server; send a MOVE if users miss it.
+		if _, ok := remote[rel]; !ok || isHeld(rel) {
+			rel = serverName(rel)
 		}
 		if _, ok := remote[rel]; ok && d.Type().IsRegular() {
 			return nil
@@ -1202,6 +1264,37 @@ func badName(goos, rel string) string {
 		}
 	}
 	return ""
+}
+
+// errSameName is the reason for a name that this disk cannot tell from another one on the server.
+var errSameName = errors.New("it differs from another name on the server only in upper and lower case, and this disk can store only one of them")
+
+// foldName gives the same key to names that a disk may take for one: they differ in case, or in the Unicode form of letters like "é".
+func foldName(rel string) string {
+	if strings.IndexFunc(rel, func(r rune) bool { return r >= utf8.RuneSelf }) < 0 {
+		return strings.ToLower(rel) // the same result, only faster
+	}
+	return norm.NFC.String(cases.Fold().String(rel))
+}
+
+// sameEntry reports whether this disk takes two names for one file or folder, as most Macs and Windows do with "Foo.txt" and "foo.txt".
+// shortcut: hard links count as one file too; compare with the folder's listing if names that differ only in case are ever hard links.
+func sameEntry(root, a, b string) bool {
+	x, errX := os.Lstat(filepath.Join(root, filepath.FromSlash(a)))
+	y, errY := os.Lstat(filepath.Join(root, filepath.FromSlash(b)))
+	if errX == nil || errY == nil {
+		return errX == nil && errY == nil && os.SameFile(x, y)
+	}
+	// Neither is there, so an empty file has to show it. It depends on the disk, not on the system.
+	probe := func(rel string) string { return filepath.Join(root, tempPrefix+strings.ReplaceAll(rel, "/", "_")) }
+	f, err := os.OpenFile(probe(a), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	defer os.Remove(probe(a))
+	_, err = os.Lstat(probe(b))
+	return err == nil
 }
 
 // isEmptyDir also reports true for a folder it cannot read.

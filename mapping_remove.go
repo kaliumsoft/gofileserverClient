@@ -178,8 +178,10 @@ func unselectedLocal(local string, nodes []FolderNode) []string {
 		if slices.ContainsFunc(excluded, func(o string) bool { return strings.HasPrefix(rel, o+"/") }) {
 			continue
 		}
-		// Trashing an ancestor would also trash a selected descendant.
-		if slices.ContainsFunc(nodes, func(n FolderNode) bool { return n.Checked && strings.HasPrefix(n.Rel, rel+"/") }) {
+		// Trashing an ancestor would also trash a selected descendant. "docs" can be the selected folder "Docs" on this disk.
+		if slices.ContainsFunc(nodes, func(n FolderNode) bool {
+			return n.Checked && (strings.HasPrefix(n.Rel, rel+"/") || sameEntry(local, n.Rel, rel))
+		}) {
 			continue
 		}
 		top = append(top, rel)

@@ -24,15 +24,25 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui" -o gof
 ```
 
 Linux needs GTK 4.14 or later and WebKitGTK 6.0 (`libwebkitgtk-6.0-4` on Debian
-and Ubuntu). Windows uses WebView2.
+and Ubuntu). Windows uses WebView2. macOS needs version 13 or later.
+
+The macOS app is not signed with an Apple Developer ID, so macOS blocks it at
+first. Try to open it once, then choose Open Anyway in System Settings under
+Privacy & Security. Allow access to the local network if your server is in it.
+After an update, macOS asks again whether the app may read its saved passwords.
+The command line is inside the app:
+
+```sh
+"/Applications/GoFileServer Sync.app/Contents/MacOS/GoFileServer Sync" help
+```
 
 To build against a local MyGo checkout, run `go work init . ../mygo`. Do not
 commit the `go.work` file.
 
 ## Release
 
-CI tests every push and builds the Linux and Windows archives. Pushing a `v*`
-tag also publishes them as a GitHub release:
+CI tests every push and builds the Linux, Windows and macOS archives with
+`scripts/package.sh`. Pushing a `v*` tag also publishes them as a GitHub release:
 
 ```sh
 git tag -a v0.1.0 -m v0.1.0
@@ -94,6 +104,10 @@ counts and per-file transfer bytes and percentages.
 A path that cannot be synced, such as a symbolic link or a file that the server
 refuses, does not stop the rest. `conflicts` lists it with its cause, and `sync`
 then exits with an error status. Exclude such a path to leave it out for good.
+
+Most Mac and Windows disks take `Foo.txt` and `foo.txt` for one file. If the
+server has both, only one of them is synced there. A rename on such a disk that
+changes only upper and lower case is not sent to the server.
 
 The current app provides account and folder setup, two-way sync, conditional
 WebDAV transfers, and visible conflict records. It preserves files on ambiguous

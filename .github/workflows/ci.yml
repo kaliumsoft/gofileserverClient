@@ -30,20 +30,28 @@ jobs:
       - run: go test -race -count=1 ./...
 
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os == 'macos' && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 20
     strategy:
       matrix:
-        os: [linux, windows]
+        os: [linux, windows, macos]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # Its disk ignores upper and lower case, which the Linux runner cannot test.
+      - if: matrix.os == 'macos'
+        run: go test -count=1 -timeout 5m ./...
       - run: scripts/package.sh ${{ matrix.os }}
+      - name: Start the packaged Mac app
+        if: matrix.os == 'macos'
+        run: |
+          tar xzf dist/*.tar.gz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP"/gofileserver-sync-macos-universal/*.app/Contents/MacOS/* help
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: gofileserver-sync-${{ matrix.os }}-amd64
+          name: gofileserver-sync-${{ matrix.os }}
           path: dist/*
           if-no-files-found: error
 

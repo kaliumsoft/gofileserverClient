@@ -268,6 +268,32 @@ func TestMoveIntoRefusedFolderKeepsOldName(t *testing.T) {
 	r.wantTree("keep.txt private/ private/a.raw private/b.raw")
 }
 
+// Another computer moved a file that was edited here. Moving it back over the edited one leaves its content only here,
+// so it is neither deleted on the server's request nor lost with its other name.
+func TestMoveBackOverConflictKeepsTheFile(t *testing.T) {
+	r := newRig(t)
+	for p, data := range map[string]string{"keep.txt": "k", "a.txt": "old", "twin1": "t", "twin2": "t"} {
+		r.dav.put(p, data)
+	}
+	r.mustSync()
+	r.write("a.txt", "edited")
+	r.dav.rm("a.txt")
+	r.dav.put("b.txt", "old")
+	r.mustSync()
+	r.wantConflicts("a.txt: remote file was deleted; local changes preserved")
+	r.check(os.Rename(r.path("b.txt"), r.path("a.txt")))
+	// Two files with the same content, one deleted there and one here, are two deletions.
+	r.dav.rm("twin1")
+	r.check(os.Remove(r.path("twin2")))
+	r.mustSync()
+	r.mustSync()
+	r.wantTree("a.txt keep.txt")
+	r.wantConflicts()
+	if got := r.dav.read("a.txt"); got != "old" || !slices.Equal(r.trashed, []string{"twin1"}) {
+		t.Fatalf("server has %q, trashed %v", got, r.trashed)
+	}
+}
+
 func TestDiskGoneDuringSyncDeletesNothing(t *testing.T) {
 	r := newRig(t)
 	r.dav.put("a.txt", "a")
