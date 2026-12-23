@@ -61,6 +61,51 @@
   }
 }
 
+/* Kalium palette: brand colors from the kaliumsoft website. Conflict and danger keep the default colors. */
+:root[data-palette="kalium"] {
+  --bg: #efe4fc;
+  --surface: #ffffff;
+  --field: #ffffff;
+  --text: #17122b;
+  --muted: #544e6b;
+  --border: #cdb9e6;
+  --hairline: #e0cdf7;
+  --primary: #2233a6;
+  --on-primary: #ffffff;
+  --primary-soft: #e0cdf7;
+  --focus: #2233a6;
+}
+
+:root[data-palette="kalium"][data-theme="dark"] {
+  --bg: #17122b;
+  --surface: #221b3d;
+  --field: #0e0a1d;
+  --text: #efe4fc;
+  --muted: #b8afd1;
+  --border: #453b66;
+  --hairline: #372d5a;
+  --primary: #c9a4f4;
+  --on-primary: #17122b;
+  --primary-soft: #2b2348;
+  --focus: #c9a4f4;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="kalium"]:not([data-theme="light"]) {
+    --bg: #17122b;
+    --surface: #221b3d;
+    --field: #0e0a1d;
+    --text: #efe4fc;
+    --muted: #b8afd1;
+    --border: #453b66;
+    --hairline: #372d5a;
+    --primary: #c9a4f4;
+    --on-primary: #17122b;
+    --primary-soft: #2b2348;
+    --focus: #c9a4f4;
+  }
+}
+
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; background: var(--bg); color: var(--text); }
 main { width: min(880px, 100%); margin: 0 auto; padding: 28px 24px 40px; }
@@ -155,6 +200,7 @@ form > button { align-self: end; }
 
 .sync-settings { margin: 0 0 16px; padding: 12px 14px; min-width: 0; border: 1px solid var(--hairline); border-radius: var(--radius); }
 .sync-settings label { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 14px; font-weight: 500; }
+.sync-settings label + label { margin-top: 8px; }
 .sync-settings input { width: 16px; height: 16px; accent-color: var(--primary); }
 .sync-settings p { margin: 4px 0 8px; font-size: 13px; color: var(--muted); }
 .sync-settings #global-rules { margin: 0; }
