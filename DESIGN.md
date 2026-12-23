@@ -205,6 +205,12 @@ The palette pairs graphite workspace surfaces with mint actions and a warm confl
 - **Slate Border** (#253142): Section outlines.
 - Field surfaces use #0c131d; secondary buttons use #263444; placeholder text uses #8b99aa. Panels use a subtle dark gradient from rgba(20,30,43,.96) to rgba(15,23,33,.96).
 
+### Kalium palette
+Users can select the Kalium palette in Settings > Appearance. Mint stays the default. Kalium follows the light, dark or system theme.
+- **Dark:** Ink (#17122b) canvas, mist (#efe4fc) text, lilac (#c9a4f4) actions and focus.
+- **Light:** Mist (#efe4fc) canvas, ink (#17122b) text, cobalt (#2233a6) actions and focus.
+- Conflict and danger colors do not change with the palette.
+
 ## Typography
 
 **Display / Body / Label Fonts:** System sans via `ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`; status uses `ui-monospace, SFMono-Regular, Consolas, monospace`. The system stack keeps the native desktop reading feel without shipping a font asset.

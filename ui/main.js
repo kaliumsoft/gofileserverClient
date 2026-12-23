@@ -73,6 +73,20 @@ themeSelect.onchange = () => {
 };
 applyTheme(themeName);
 
+// Palette: mint by default; works with both light and dark themes.
+const paletteSelect = $("#palette-select");
+function applyPalette(name) {
+  document.documentElement.dataset.palette = name;
+  paletteSelect.value = name;
+}
+paletteSelect.onchange = () => {
+  try { localStorage.setItem("palette", paletteSelect.value); } catch {}
+  applyPalette(paletteSelect.value);
+};
+let savedPalette = null;
+try { savedPalette = localStorage.getItem("palette"); } catch {}
+applyPalette(savedPalette === "kalium" ? "kalium" : "mint");
+
 // Tabs: Activity, Settings, Messages. Only one panel is shown at a time.
 function showTab(name) {
   for (const tab of document.querySelectorAll(".tab")) {
