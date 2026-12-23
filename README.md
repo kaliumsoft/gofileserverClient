@@ -27,8 +27,9 @@ Linux needs GTK 4.14 or later and WebKitGTK 6.0 (`libwebkitgtk-6.0-4` on Debian
 and Ubuntu). Windows uses WebView2. macOS needs version 13 or later.
 
 The macOS app is not signed with an Apple Developer ID, so macOS blocks it at
-first. Try to open it once, then choose Open Anyway in System Settings under
-Privacy & Security. Allow access to the local network if your server is in it.
+first. Open it once and choose Done, not Move to Trash. Then choose Open Anyway
+in System Settings under Privacy & Security. Allow access to the local network
+if your server is in it.
 After an update, macOS asks again whether the app may read its saved passwords.
 The command line is inside the app:
 
