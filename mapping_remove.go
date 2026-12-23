@@ -178,8 +178,10 @@ func unselectedLocal(local string, nodes []FolderNode) []string {
 		if slices.ContainsFunc(excluded, func(o string) bool { return strings.HasPrefix(rel, o+"/") }) {
 			continue
 		}
-		// Trashing an ancestor would also trash a selected descendant.
-		if slices.ContainsFunc(nodes, func(n FolderNode) bool { return n.Checked && strings.HasPrefix(n.Rel, rel+"/") }) {
+		// Trashing an ancestor would also trash a selected descendant. "docs" can be the selected folder "Docs" on this disk.
+		if slices.ContainsFunc(nodes, func(n FolderNode) bool {
+			return n.Checked && (strings.HasPrefix(n.Rel, rel+"/") || sameEntry(local, n.Rel, rel))
+		}) {
 			continue
 		}
 		top = append(top, rel)
@@ -235,10 +237,19 @@ func trashRemovedFolders(ctx context.Context, removed []string, skipID string) e
 }
 
 func overlapsAny(folder string, others []string) bool {
-	for _, other := range others {
-		if other == folder || strings.HasPrefix(other, folder+string(filepath.Separator)) || strings.HasPrefix(folder, other+string(filepath.Separator)) {
-			return true
+	return slices.ContainsFunc(others, func(other string) bool { return contains(folder, other) || contains(other, folder) })
+}
+
+// contains reports whether p is root or lies in it. A disk that ignores case has one folder for two spellings of its path.
+func contains(root, p string) bool {
+	for foldName(p) != foldName(root) {
+		parent := filepath.Dir(p)
+		if parent == p {
+			return false
 		}
+		p = parent
 	}
-	return false
+	x, errX := os.Stat(root)
+	y, errY := os.Stat(p)
+	return p == root || (errX == nil && errY == nil && os.SameFile(x, y))
 }

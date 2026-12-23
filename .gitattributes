@@ -1,0 +1,2 @@
+# Read line by line. A checkout on Windows would end each rule with a carriage return, and then no rule matches.
+nextcloud-exclusions.txt text eol=lf

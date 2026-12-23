@@ -370,7 +370,9 @@ func printCLIHelp() {
 Usage:
   gofileserver-sync <command> [arguments] [--json] [--config DIR]
 
-  --config DIR  use DIR for settings and credentials (default: ~/.config/gofileserver-sync)
+  --config DIR  use DIR for settings and credentials (default: ~/.config/gofileserver-sync,
+                on macOS ~/Library/Application Support/gofileserver-sync,
+                on Windows %AppData%\gofileserver-sync)
 
 Commands:
   accounts                                  List saved accounts

@@ -3,7 +3,11 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"runtime"
 	"testing"
+
+	"github.com/egoist/mygo"
 )
 
 // mockDAV serves WebDAV responses from a handler, without a network.
@@ -22,7 +26,11 @@ func (handler mockDAV) RoundTrip(req *http.Request) (*http.Response, error) {
 func isolateConfig(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
+	mygo.App.SetPath(mygo.PathUserData, filepath.Join(dir, appConfigName))
 	for _, key := range []string{"XDG_CONFIG_HOME", "APPDATA", "LOCALAPPDATA", "HOME", "USERPROFILE"} {
-		t.Setenv(key, dir)
+		// A Mac finds the keychain with the passwords through HOME.
+		if key != "HOME" || runtime.GOOS != "darwin" {
+			t.Setenv(key, dir)
+		}
 	}
 }

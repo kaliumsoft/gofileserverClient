@@ -121,7 +121,8 @@ Compare local state and remote state with the last successful baseline:
 - New local file: upload unless excluded.
 - New remote file: download unless excluded.
 - Local deletion: issue remote `DELETE` only when the baseline confirms the remote item is still the same version. If remote changed independently, report conflict and preserve remote data.
-- Remote deletion: move unchanged local copy to OS trash. If local content changed since baseline, leave it in place and report conflict.
+- Remote deletion: move unchanged local copy to OS trash. If local content changed since baseline, leave it in place and report conflict. If the content came from a file whose old name this run deletes on the server, it is the last copy: upload it as new.
+- Names that differ only in upper and lower case, or in the Unicode form of a letter: a disk that ignores this has one place for them. It belongs to the name with a sync history, else to the first one on the server; the other name is listed. The disk decides, not the operating system. A local rename that changes only the case stays local.
 - Order: deletions on the server come last, after all uploads, because a renamed file looks like a deletion plus a new file. A deletion waits while a local file that may be the same one could not be uploaded.
 - Deleted folder: remove it on the other side only when it is empty there. Each complete run records the folders that both sides have. Without that record, a folder on one side is a new one.
 - Path that cannot be synced (symbolic link, unreadable file, refusal by the server, name the system does not allow): list it with its cause, leave it and everything below it alone, and go on. Only a lost connection, a refused login, a full disk or Stop ends a run.
