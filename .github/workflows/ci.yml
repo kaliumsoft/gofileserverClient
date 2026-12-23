@@ -68,8 +68,12 @@ jobs:
         run: go test -count=1 -timeout 10m -v ./...
       - continue-on-error: true
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir shots packaged
+          mkdir shots packaged v010
+          gh release download v0.1.0 -p '*windows*' -D v010 && unzip -q -j v010/*.zip '*.exe' -d v010
+          export OLD="$(cygpath -w "$PWD"/v010/gofileserver-sync.exe)"
           CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -H windowsgui" -o packaged/gofileserver-sync.exe .
           APP="$(cygpath -w "$PWD"/packaged/gofileserver-sync.exe)" SHOTS="$(cygpath -w "$PWD/shots")" \
             go test -count=1 -v -timeout 8m -run TestPackagedApp .

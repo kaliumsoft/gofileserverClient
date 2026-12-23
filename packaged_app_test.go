@@ -107,4 +107,16 @@ func TestPackagedApp(t *testing.T) {
 	ps(`Get-Process | Where-Object MainWindowTitle | ForEach-Object { $_.ProcessName + ': ' + $_.MainWindowTitle }`)
 	gui.Process.Kill()
 	gui.Wait()
+
+	// A second sync folder on another drive, with this program and with v0.1.0.
+	wd, _ := os.Getwd()
+	t.Logf("temp folder on %s, second folder on %s", filepath.VolumeName(local), filepath.VolumeName(wd))
+	for _, name := range []string{app, os.Getenv("OLD")} {
+		conf := filepath.Join(dir, "conf-"+filepath.Base(filepath.Dir(name)))
+		run("secret\n", name, "--config", conf, "add-account", srv.URL, "test")
+		id := regexp.MustCompile(`"id":\s*"([^"]+)"`).FindStringSubmatch(run("", name, "--config", conf, "accounts", "--json"))
+		run("", name, "--config", conf, "add-mapping", id[1], "s", local)
+		run("", name, "--config", conf, "add-mapping", id[1], "s2", filepath.Join(wd, "second"))
+		run("", name, "--config", conf, "remove-account", id[1])
+	}
 }
