@@ -49,6 +49,12 @@ jobs:
         run: |
           tar xzf dist/*.tar.gz -C "$RUNNER_TEMP"
           "$RUNNER_TEMP"/gofileserver-sync-macos-universal/*.app/Contents/MacOS/* help
+      - name: Temporary, try the app and its window
+        if: matrix.os == 'macos'
+        continue-on-error: true
+        run: |
+          MAC_APP="$(echo "$RUNNER_TEMP"/gofileserver-sync-macos-universal/*.app)" MAC_SHOTS="$PWD/dist" \
+            go test -count=1 -v -timeout 8m -run TestPackagedMacApp .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gofileserver-sync-${{ matrix.os }}
