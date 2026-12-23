@@ -92,7 +92,6 @@ function showTab(name) {
   for (const tab of document.querySelectorAll(".tab")) {
     const on = tab.dataset.tab === name;
     tab.setAttribute("aria-selected", String(on));
-    tab.tabIndex = on ? 0 : -1;
     $("#panel-" + tab.dataset.tab).hidden = !on;
   }
 }
@@ -389,7 +388,7 @@ async function refresh() {
   }
   const choices = [
     ["keep-local", "Keep local", "Upload the local file over the server copy. If the local file is gone, delete the server copy."],
-    ["keep-remote", "Keep remote", "Replace the local file with the server copy. If the server file is gone, move the local file to the trash."],
+    ["keep-remote", "Keep remote", "Move the local file to the trash and download the server copy. If the server file is gone, only the local file moves."],
     ["keep-both", "Keep both", "Keep the local file as a copy and download the server version."],
   ];
   conflictList.replaceChildren(...[...groups.values()].map((group) => {
@@ -398,7 +397,10 @@ async function refresh() {
     const owner = mappings.find((m) => m.id === group.mappingId);
     heading.textContent = `${owner ? `${owner.remoteLabel} ⇄ ${owner.local}` : group.mappingId}: ${group.reason} (${group.items.length})`;
     const bulk = document.createElement("div");
-    for (const [action, label, hint] of choices) {
+    // Paths that could not be synced are listed too, but there are no two versions to choose from.
+    const groupChoices = group.reason.startsWith("not synced: ") ? [] : choices;
+    if (!groupChoices.length) bulk.textContent = "Nothing to choose here. Fix the cause, or exclude the path. The next sync tries again.";
+    for (const [action, label, hint] of groupChoices) {
       const button = document.createElement("button");
       button.className = "text-button";
       button.title = hint;
@@ -410,7 +412,7 @@ async function refresh() {
     for (const conflict of group.items) {
       const row = document.createElement("li");
       row.textContent = conflict.path + " ";
-      for (const [action, label, hint] of choices) {
+      for (const [action, label, hint] of groupChoices) {
         const button = document.createElement("button");
         button.className = "text-button";
         button.title = hint;

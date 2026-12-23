@@ -48,19 +48,32 @@ const maxServerRetry = 30 * time.Minute
 var backoff = struct {
 	sync.Mutex
 	failures map[string]int
-}{failures: map[string]int{}}
+	timers   map[string]*time.Timer // the pending retry of each folder
+}{failures: map[string]int{}, timers: map[string]*time.Timer{}}
 
 // errServerDown marks a 502, 503 or 504 answer: the server or its proxy is restarting or overloaded.
 var errServerDown = errors.New("server temporarily unavailable")
 
+// statusErr is an answer with an unexpected HTTP status.
+type statusErr struct {
+	what, target, status string
+	code                 int
+}
+
 // statusError turns an unexpected HTTP status into an error. Gateway and unavailable statuses
 // are retryable; the rest are real failures.
 func statusError(what, target string, res *http.Response) error {
-	switch res.StatusCode {
+	return &statusErr{what, target, res.Status, res.StatusCode}
+}
+
+func (e *statusErr) Error() string { return fmt.Sprintf("%s %s: %s", e.what, e.target, e.status) }
+
+func (e *statusErr) Unwrap() error {
+	switch e.code {
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return fmt.Errorf("%w: %s %s: %s", errServerDown, what, target, res.Status)
+		return errServerDown
 	}
-	return fmt.Errorf("%s %s: %s", what, target, res.Status)
+	return nil
 }
 
 // isConnectionLoss reports errors that mean the connection dropped, so the folder should retry.
@@ -70,25 +83,47 @@ func isConnectionLoss(err error) bool {
 		errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &urlErr)
 }
 
+// netReader reads an answer. A failed read gets the type that the client uses for all its other errors,
+// so a connection that drops in the middle of an answer is a connection loss too.
+type netReader struct {
+	r      io.Reader
+	target string
+}
+
+func (n netReader) Read(p []byte) (int, error) {
+	count, err := n.r.Read(p)
+	if err != nil && err != io.EOF {
+		err = &url.Error{Op: "Read", URL: n.target, Err: err}
+	}
+	return count, err
+}
+
 // scheduleRetry queues the folder again after a backoff that doubles per failure (2, 4, 8 ... 30 min).
 // It returns the delay so the UI can show it.
 func scheduleRetry(id string) time.Duration {
 	backoff.Lock()
+	defer backoff.Unlock()
 	n := backoff.failures[id]
 	backoff.failures[id] = n + 1
-	backoff.Unlock()
 	delay := serverReachRetry
 	for i := 0; i < n && delay < maxServerRetry; i++ {
 		delay *= 2
 	}
 	delay = min(delay, maxServerRetry)
-	time.AfterFunc(delay, func() { syncMappingByID(id) })
+	if old := backoff.timers[id]; old != nil {
+		old.Stop() // a run that started for another reason failed too; one retry is enough
+	}
+	backoff.timers[id] = time.AfterFunc(delay, func() { syncMappingByID(id) })
 	return delay
 }
 
-// clearBackoff resets the failure count after a successful sync.
+// clearBackoff resets the failure count after a successful sync and drops the pending retry.
 func clearBackoff(id string) {
 	backoff.Lock()
 	defer backoff.Unlock()
+	if timer := backoff.timers[id]; timer != nil {
+		timer.Stop()
+	}
+	delete(backoff.timers, id)
 	delete(backoff.failures, id)
 }

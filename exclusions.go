@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 //go:embed nextcloud-exclusions.txt
@@ -43,7 +45,7 @@ func (Service) SaveExclusions(id, text string) error {
 		// A leading "/" anchors the rule to the sync folder root; validate the rest.
 		body := strings.TrimPrefix(pattern, "/")
 		_, err := path.Match(pattern, "")
-		if err != nil || body == "" || body == "." || body == ".." || strings.HasPrefix(body, "../") || path.IsAbs(body) || path.Clean(body) != body || strings.ContainsAny(pattern, ":\x00") {
+		if err != nil || body == "" || body == "." || body == ".." || strings.HasPrefix(body, "../") || path.IsAbs(body) || path.Clean(body) != body || strings.ContainsRune(pattern, 0) {
 			return fmt.Errorf("invalid exclusion on line %d: %s", i+1, rule)
 		}
 		rules = append(rules, rule)
@@ -107,11 +109,25 @@ func excludedPath(rel string, rules []string) (excluded, descend bool) {
 			}
 			current = current[:cut]
 		}
-		if include && (!rooted || strings.HasPrefix(pattern, rel+"/") || strings.ContainsAny(pattern, "*?[")) {
+		if include && (!rooted || reaches(pattern, rel)) {
 			descend = true
 		}
 	}
 	return false, false
+}
+
+// reaches reports whether a rooted pattern can match something below the folder rel.
+func reaches(pattern, rel string) bool {
+	end := -1
+	for range strings.Count(rel, "/") + 1 {
+		next := strings.IndexByte(pattern[end+1:], '/')
+		if next < 0 {
+			return false // no deeper than rel itself
+		}
+		end += next + 1
+	}
+	match, _ := path.Match(pattern[:end], rel)
+	return match
 }
 
 // Legacy paths never allowed colons. Keep their glob characters literal.
@@ -119,5 +135,15 @@ func storedRule(value string) string {
 	if rule, ok := strings.CutPrefix(value, ":"); ok {
 		return rule
 	}
-	return strings.NewReplacer("!", "[!]", "*", "[*]", "?", "[?]", "[", "[[]").Replace(value)
+	return literalRule(value)
+}
+
+// literalRule escapes a path so that a rule matches only this name. SaveExclusions splits and trims lines and
+// turns "\" into "/", so a line break, a space at the end and a backslash need a pattern too.
+func literalRule(rel string) string {
+	rule := strings.NewReplacer("!", "[!]", "*", "[*]", "?", "[?]", "[", "[[]", "\n", "?", `\`, "?").Replace(rel)
+	if last, size := utf8.DecodeLastRuneInString(rule); unicode.IsSpace(last) {
+		rule = rule[:len(rule)-size] + "[" + string(last) + "]"
+	}
+	return rule
 }

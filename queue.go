@@ -18,6 +18,7 @@ type syncJob struct {
 	server        string
 	cancel        context.CancelFunc
 	missingAction string
+	again         bool // a change or a choice came in while this job ran
 }
 
 type QueueState struct {
@@ -141,7 +142,9 @@ func (q *syncQueue) enqueueChoice(ctx context.Context, id, action string) ([]Syn
 		if err != nil {
 			return nil, err
 		}
-		if q.running[m.ID] == nil && !slices.ContainsFunc(q.waiting, func(j *syncJob) bool { return j.mapping.ID == m.ID }) {
+		if job := q.running[m.ID]; job != nil {
+			job.again = true
+		} else if !slices.ContainsFunc(q.waiting, func(j *syncJob) bool { return j.mapping.ID == m.ID }) {
 			q.waiting = append(q.waiting, &syncJob{mapping: m, account: a, server: strings.ToLower(u.Host), missingAction: action})
 			q.status[m.ID] = SyncUpdate{m.ID, "waiting", "Waiting"}
 		}
@@ -224,6 +227,11 @@ func (q *syncQueue) run(ctx context.Context, job *syncJob) {
 	job.cancel()
 	delete(q.running, id)
 	q.status[id] = SyncUpdate{id, state, msg}
+	// Offline folders have their own retry, and missing ones wait for an answer.
+	if job.again && state != "offline" && state != "missing" {
+		q.waiting = append(q.waiting, &syncJob{mapping: job.mapping, account: job.account, server: job.server})
+		q.status[id] = SyncUpdate{id, "waiting", "Waiting"}
+	}
 	q.dispatch()
 	q.Unlock()
 	if state == "stopped" {
@@ -275,6 +283,7 @@ func stopRunning(id string) {
 	for mid, job := range desktop.running {
 		if id == "" || mid == id {
 			desktop.status[mid] = SyncUpdate{mid, "stopping", "Stopping…"}
+			job.again = false // only a request made after this stop counts
 			job.cancel()
 		}
 	}

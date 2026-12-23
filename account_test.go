@@ -353,10 +353,10 @@ func TestMissingFolderAndFreshDatabase(t *testing.T) {
 	must(syncRun(""))
 	db, err := openMappingDB(ctx, m.ID)
 	must(err)
-	etag, hash, err := baseline(ctx, db, m.ID, "file.txt")
+	history, err := baselineEntries(ctx, db, m.ID)
 	must(err)
 	must(db.Close())
-	if etag != `"one"` || hash == "" {
+	if len(history) != 1 || history[0].Path != "file.txt" || history[0].ETag != `"one"` || history[0].Hash == "" {
 		t.Fatal("identical file not adopted")
 	}
 	must(os.Remove(file))

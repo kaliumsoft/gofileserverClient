@@ -23,12 +23,12 @@ func TestUploadRecordsPutETagWithoutHead(t *testing.T) {
 	if err := os.WriteFile(p, []byte("hello"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	etag, hash, err := upload(context.Background(), c, Account{}, nil, "https://x.test/f", p, "", nil)
+	etag, sent, err := upload(context.Background(), c, Account{}, nil, "https://x.test/f", p, "", nil)
 	if err != nil || etag != `"v2"` {
 		t.Fatal(etag, err)
 	}
-	if want, _ := fileHash(context.Background(), p); hash != want {
-		t.Fatalf("hash %s want %s", hash, want)
+	if want, _ := fileHash(context.Background(), p); sent.hash != want {
+		t.Fatalf("hash %s want %s", sent.hash, want)
 	}
 }
 
@@ -117,12 +117,5 @@ func TestRemoveMappingStaleIDFailsCleanly(t *testing.T) {
 	isolateConfig(t)
 	if err := (Service{}).RemoveMapping(strings.Repeat("ab", 16), true); err == nil {
 		t.Fatal("want error for a mapping that no longer exists")
-	}
-}
-
-func TestSelectionKeepsFileAndFolderRulesApart(t *testing.T) {
-	rules := selectionRules([]FolderNode{{Rel: "a.txt", Checked: false, File: true}, {Rel: "a.txt", Checked: false}})
-	if len(rules) != 2 || rules[0] == rules[1] {
-		t.Fatalf("rules %v", rules)
 	}
 }

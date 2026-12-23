@@ -71,7 +71,6 @@ func openDB(ctx context.Context) (*sql.DB, error) {
 		`CREATE TABLE IF NOT EXISTS baseline(mapping_id TEXT NOT NULL, path TEXT NOT NULL, etag TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(mapping_id,path))`,
 		`CREATE TABLE IF NOT EXISTS conflicts(mapping_id TEXT NOT NULL,path TEXT NOT NULL,reason TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
 		`CREATE TABLE IF NOT EXISTS exclusions(mapping_id TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
-		`CREATE TABLE IF NOT EXISTS sync_pending(mapping_id TEXT PRIMARY KEY,requested_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
 		`CREATE TABLE IF NOT EXISTS registry_state(key TEXT PRIMARY KEY,value TEXT NOT NULL)`,
 	} {
 		if err == nil {
@@ -88,62 +87,7 @@ func openDB(ctx context.Context) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
-	if err = migrateLegacyRegistry(ctx, db, filepath.Join(dir, "sync.sqlite3")); err != nil {
-		db.Close()
-		return nil, err
-	}
 	return db, nil
-}
-
-func migrateLegacyRegistry(ctx context.Context, target *sql.DB, legacyPath string) error {
-	state, err := queryRows(ctx, target, "SELECT 1 FROM registry_state WHERE key='sync_sqlite3_migrated'")
-	if err != nil || len(state) > 0 {
-		return err
-	}
-	statements := make([]statement, 0)
-	if _, err = os.Stat(legacyPath); err == nil {
-		legacy, err := openSQLite(ctx, legacyPath)
-		if err != nil {
-			return err
-		}
-		defer legacy.Close()
-		for _, q := range []string{
-			`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, server TEXT NOT NULL, username TEXT NOT NULL)`,
-			`CREATE TABLE IF NOT EXISTS mappings(id TEXT PRIMARY KEY, account_id TEXT NOT NULL, remote TEXT NOT NULL, local TEXT NOT NULL)`,
-			`CREATE TABLE IF NOT EXISTS baseline(mapping_id TEXT NOT NULL, path TEXT NOT NULL, etag TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(mapping_id,path))`,
-			`CREATE TABLE IF NOT EXISTS conflicts(mapping_id TEXT NOT NULL,path TEXT NOT NULL,reason TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
-			`CREATE TABLE IF NOT EXISTS exclusions(mapping_id TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
-			`CREATE TABLE IF NOT EXISTS sync_pending(mapping_id TEXT PRIMARY KEY,requested_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
-		} {
-			if _, err = legacy.ExecContext(ctx, q); err != nil {
-				return err
-			}
-		}
-		if err = ensureColumn(ctx, legacy, "mappings", "paused", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-			return err
-		}
-		for _, table := range []struct{ query, insert string }{
-			{"SELECT id,server,username FROM accounts", "INSERT OR IGNORE INTO accounts(id,server,username) VALUES(?,?,?)"},
-			{"SELECT id,account_id,remote,local,paused FROM mappings", "INSERT OR IGNORE INTO mappings(id,account_id,remote,local,paused) VALUES(?,?,?,?,?)"},
-			{"SELECT mapping_id,path,etag,hash FROM baseline", "INSERT OR IGNORE INTO baseline(mapping_id,path,etag,hash) VALUES(?,?,?,?)"},
-			{"SELECT mapping_id,path,reason FROM conflicts", "INSERT OR IGNORE INTO conflicts(mapping_id,path,reason) VALUES(?,?,?)"},
-			{"SELECT mapping_id,path FROM exclusions", "INSERT OR IGNORE INTO exclusions(mapping_id,path) VALUES(?,?)"},
-			{"SELECT mapping_id,requested_at FROM sync_pending", "INSERT OR IGNORE INTO sync_pending(mapping_id,requested_at) VALUES(?,?)"},
-		} {
-			rows, err := queryRows(ctx, legacy, table.query)
-			if err != nil {
-				return err
-			}
-			for _, row := range rows {
-				statements = append(statements, statement{SQL: table.insert, Args: row})
-			}
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	statements = append(statements, statement{SQL: "INSERT OR REPLACE INTO registry_state(key,value) VALUES('sync_sqlite3_migrated','1')"})
-	err = transaction(ctx, target, statements)
-	return err
 }
 
 func openMappingDB(ctx context.Context, id string) (*sql.DB, error) {
@@ -169,10 +113,10 @@ func openMappingDB(ctx context.Context, id string) (*sql.DB, error) {
 		`CREATE TABLE IF NOT EXISTS baseline(mapping_id TEXT NOT NULL, path TEXT NOT NULL, etag TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(mapping_id,path))`,
 		`CREATE TABLE IF NOT EXISTS conflicts(mapping_id TEXT NOT NULL,path TEXT NOT NULL,reason TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
 		`CREATE TABLE IF NOT EXISTS exclusions(mapping_id TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
-		`CREATE TABLE IF NOT EXISTS sync_pending(mapping_id TEXT PRIMARY KEY,requested_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
 		`CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY,value TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS conflict_versions(mapping_id TEXT NOT NULL,path TEXT NOT NULL,etag TEXT NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
 		`CREATE TABLE IF NOT EXISTS filestat(mapping_id TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL,mtime INTEGER NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
+		`CREATE TABLE IF NOT EXISTS folders(mapping_id TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
 	} {
 		if _, err = db.ExecContext(ctx, q); err != nil {
 			db.Close()
@@ -204,7 +148,6 @@ func migrateMappingData(ctx context.Context, target *sql.DB, id string) error {
 		{"SELECT mapping_id,path,etag,hash FROM baseline WHERE mapping_id=?", "INSERT OR REPLACE INTO baseline(mapping_id,path,etag,hash) VALUES(?,?,?,?)"},
 		{"SELECT mapping_id,path,reason FROM conflicts WHERE mapping_id=?", "INSERT OR REPLACE INTO conflicts(mapping_id,path,reason) VALUES(?,?,?)"},
 		{"SELECT mapping_id,path FROM exclusions WHERE mapping_id=? ORDER BY rowid", "INSERT OR REPLACE INTO exclusions(mapping_id,path) VALUES(?,?)"},
-		{"SELECT mapping_id,requested_at FROM sync_pending WHERE mapping_id=?", "INSERT OR REPLACE INTO sync_pending(mapping_id,requested_at) VALUES(?,?)"},
 	} {
 		rows, err := queryRows(ctx, source, table.query, id)
 		if err != nil {
@@ -223,7 +166,6 @@ func migrateMappingData(ctx context.Context, target *sql.DB, id string) error {
 		{SQL: "DELETE FROM baseline WHERE mapping_id=?", Args: []any{id}},
 		{SQL: "DELETE FROM conflicts WHERE mapping_id=?", Args: []any{id}},
 		{SQL: "DELETE FROM exclusions WHERE mapping_id=?", Args: []any{id}},
-		{SQL: "DELETE FROM sync_pending WHERE mapping_id=?", Args: []any{id}},
 	}); err != nil {
 		return err
 	}

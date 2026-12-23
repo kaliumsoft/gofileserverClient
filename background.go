@@ -109,12 +109,19 @@ func startMappingWatch(ctx context.Context, m Mapping) {
 		emitSyncUpdate(SyncUpdate{m.ID, "error", "Local folder watch failed: " + err.Error()})
 		return
 	}
-	options := mygo.FileWatchOptions{Recursive: true, Debounce: 750 * time.Millisecond}
+	options := mygo.FileWatchOptions{
+		Recursive: true,
+		Debounce:  750 * time.Millisecond,
+		// The default of 8192 is for systems that need a handle per file; Linux, Windows and macOS do not.
+		// shortcut: about 200 bytes of memory per file, and above this number only the hourly check runs; upgrade to HintsOnly.
+		MaxEntries: 1 << 20,
+		// The sync's own partial downloads must not wake it again.
+		Ignore: func(p string, _ bool) bool { return isTempName(p) },
+	}
 	w, err := mygo.WatchFiles(ctx, m.Local, options)
 	if err != nil {
 		options.Poll = true
 		options.PollInterval = 30 * time.Second
-		options.MaxEntries = 131072
 		w, err = mygo.WatchFiles(ctx, m.Local, options)
 	}
 	if err != nil {
@@ -142,7 +149,11 @@ func startMappingWatch(ctx context.Context, m Mapping) {
 	}()
 }
 
-func stopWatch(id string) { stopCurrentWatch(id, nil) }
+// stopWatch ends the automatic syncs of a folder: its watch and its pending retry.
+func stopWatch(id string) {
+	clearBackoff(id)
+	stopCurrentWatch(id, nil)
+}
 
 func stopCurrentWatch(id string, ctx context.Context) {
 	background.Lock()

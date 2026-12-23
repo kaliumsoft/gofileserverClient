@@ -120,7 +120,7 @@ func (Service) TrashExcludedFolders(mappingID string, rels []string) error {
 		}
 		// Judge by the saved rules, not by what the caller believes: the folder must be excluded
 		// and must not hold anything the rules re-include.
-		if excluded, _ := excludedPath(rel, rules); !excluded || hasIncludedDescendant(rel, rules) {
+		if excluded, descend := excludedPath(rel, rules); !excluded || descend {
 			continue
 		}
 		paths = append(paths, p)
@@ -142,17 +142,7 @@ func (Service) TrashExcludedFolders(mappingID string, rels []string) error {
 	return trashRemovedFolders(ctx, paths, mappingID)
 }
 
-// hasIncludedDescendant reports whether a "!" rule re-includes something below rel.
-func hasIncludedDescendant(rel string, rules []string) bool {
-	for _, r := range rules {
-		if body, ok := strings.CutPrefix(r, "!"); ok && strings.HasPrefix(strings.TrimPrefix(body, "/"), rel+"/") {
-			return true
-		}
-	}
-	return false
-}
-
-// forgetHistory drops baseline, hash cache and conflict rows for each folder and everything under it.
+// forgetHistory drops baseline, hash cache, folder and conflict rows for each folder and everything under it.
 func forgetHistory(ctx context.Context, mappingID string, rels []string) error {
 	db, err := openMappingDB(ctx, mappingID)
 	if err != nil {
@@ -162,7 +152,7 @@ func forgetHistory(ctx context.Context, mappingID string, rels []string) error {
 	var statements []statement
 	for _, rel := range rels {
 		prefix := rel + "/"
-		for _, table := range []string{"baseline", "filestat", "conflicts", "conflict_versions"} {
+		for _, table := range []string{"baseline", "filestat", "folders", "conflicts", "conflict_versions"} {
 			statements = append(statements, statement{
 				SQL:  "DELETE FROM " + table + " WHERE mapping_id=? AND (path=? OR substr(path,1,?)=?)",
 				Args: []any{mappingID, rel, len(prefix), prefix},

@@ -126,133 +126,97 @@ func conflictCopyPath(p string) (string, error) {
 	return "", errors.New("no free conflict copy name")
 }
 
+// errReviewOutdated means the path changed on one side after the user chose.
+var errReviewOutdated = errors.New("changed since you reviewed it; review again")
+
 // applyResolution performs one chosen decision for a path that still exists on the server.
-// It returns the new baseline, or nil when the path has no baseline afterwards.
+// An error means the choice was not applied. The server still has its version, and the local one is in place or in the trash.
 // Callers have already verified the path is inside the sync folder.
 func applyResolution(ctx context.Context, db *sql.DB, c *http.Client, a Account, pwd []byte, mappingID, rel string,
-	r remoteFile, p string, localExists bool, d decision, options syncOptions) (*baselineEntry, bool, error) {
-	action := d.action
-	recordAgain := func(reason string) (*baselineEntry, bool, error) {
-		if err := recordConflictAt(ctx, db, mappingID, rel, reason, r.ETag, p); err != nil {
-			return nil, false, err
-		}
-		return nil, false, nil
-	}
+	r remoteFile, p string, d decision, options syncOptions) error {
 	if ok, err := d.matchesReview(ctx, r.ETag, p); err != nil {
-		return nil, false, err
+		return err
 	} else if !ok {
-		return recordAgain("changed since you reviewed it; review again")
+		return errReviewOutdated
 	}
 	before, err := snapOf(p)
 	if err != nil {
-		return nil, false, err
+		return err
 	}
 	switch {
-	case action == resolveKeepLocal && !localExists:
+	case d.action == resolveKeepLocal && !before.exists:
 		// Local copy is gone: keeping local means removing the server copy.
 		options.logf("resolve %s: delete remote", rel)
 		if err := deleteRemote(ctx, c, a, pwd, r.URL, r.ETag); err != nil {
-			if errors.Is(err, errPrecondition) {
-				return recordAgain("remote changed during resolution")
-			}
-			return nil, false, err
+			return err
 		}
-		if err := deleteBaseline(ctx, db, mappingID, rel); err != nil {
-			return nil, false, err
-		}
-		if err := clearConflict(ctx, db, mappingID, rel); err != nil {
-			return nil, false, err
-		}
-		return nil, true, nil
+		return deleteBaseline(ctx, db, mappingID, rel)
 
-	case action == resolveKeepLocal:
-		info, err := os.Lstat(p)
-		if err != nil {
-			return nil, false, err
-		}
+	case d.action == resolveKeepLocal:
 		options.logf("resolve %s: upload local", rel)
-		etag, h, err := upload(ctx, c, a, pwd, r.URL, p, r.ETag, options.transfer("Uploading", rel, 1, 1, info.Size()))
+		etag, sent, err := upload(ctx, c, a, pwd, r.URL, p, r.ETag, options.transfer("Uploading", rel, 1, 1, before.size))
 		if err != nil {
-			if errors.Is(err, errPrecondition) {
-				return recordAgain("remote changed during resolution")
-			}
-			return nil, false, err
+			return err
 		}
-		if err := saveBaseline(ctx, db, mappingID, rel, etag, h); err != nil {
-			return nil, false, err
-		}
-		if err := clearConflict(ctx, db, mappingID, rel); err != nil {
-			return nil, false, err
-		}
-		return &baselineEntry{rel, etag, h}, false, nil
+		return saveTransfer(ctx, db, mappingID, rel, etag, sent)
 
-	case action == resolveKeepBoth && localExists:
-		// Download first. The local file is only moved aside once the remote copy is on disk,
-		// so a failed download never leaves the path empty. The incoming file gets a unique name,
-		// so it can never replace a sibling.
-		incomingFile, err := os.CreateTemp(filepath.Dir(p), tempPrefix+"incoming-*")
-		if err != nil {
-			return nil, false, err
-		}
-		incoming := incomingFile.Name()
-		incomingFile.Close()
-		defer os.Remove(incoming)
+	case !before.exists:
 		options.logf("resolve %s: download remote", rel)
-		if _, err := download(ctx, c, a, pwd, r.URL, incoming, r.ETag, nil, options.transfer("Downloading", rel, 1, 1, -1)); err != nil {
-			if errors.Is(err, errPrecondition) {
-				return recordAgain("remote changed during resolution")
-			}
-			return nil, false, err
-		}
-		if now, err := snapOf(p); err != nil {
-			return nil, false, err
-		} else if now != before {
-			return recordAgain("local file changed during resolution")
-		}
-		copyPath, err := conflictCopyPath(p)
+		received, err := download(ctx, c, a, pwd, r.URL, p, r.ETag, &before, options.transfer("Downloading", rel, 1, 1, -1))
 		if err != nil {
-			return nil, false, err
+			return err
 		}
-		options.logf("resolve %s: keep local as %s", rel, filepath.Base(copyPath))
-		if err := os.Rename(p, copyPath); err != nil {
-			_ = os.Remove(copyPath)
-			return nil, false, err
+		return saveTransfer(ctx, db, mappingID, rel, r.ETag, received)
+	}
+	// Keep both, or keep remote while there is a local version.
+	// Download first. The local file is only moved aside once the remote copy is on disk,
+	// so a failed download never leaves the path empty. The incoming file gets a unique name,
+	// so it can never replace a sibling.
+	incomingFile, err := os.CreateTemp(filepath.Dir(p), tempPrefix+"incoming-*")
+	if err != nil {
+		return err
+	}
+	incoming := incomingFile.Name()
+	incomingFile.Close()
+	defer os.Remove(incoming)
+	options.logf("resolve %s: download remote", rel)
+	received, err := download(ctx, c, a, pwd, r.URL, incoming, r.ETag, nil, options.transfer("Downloading", rel, 1, 1, -1))
+	if err != nil {
+		return err
+	}
+	if info, err := os.Stat(p); err == nil {
+		_ = os.Chmod(incoming, info.Mode().Perm()) // like download: the replacement keeps the permissions
+	}
+	if now, err := snapOf(p); err != nil {
+		return err
+	} else if now != before {
+		return errLocalChanged
+	}
+	if d.action == resolveKeepRemote {
+		// The trash keeps the local version, so a wrong click can be undone.
+		options.logf("resolve %s: move local to trash", rel)
+		if err := trashItem(p); err != nil {
+			return fmt.Errorf("local file could not be moved to trash: %v", err)
 		}
 		if err := os.Rename(incoming, p); err != nil {
-			if rerr := os.Rename(copyPath, p); rerr != nil {
-				return nil, false, fmt.Errorf("keep both failed (%v) and local file could not be restored from %s: %w", err, copyPath, rerr)
-			}
-			return nil, false, err
+			return err
 		}
-		return baselineAfterDownload(ctx, db, mappingID, rel, p, r)
-
-	default:
-		// keep-remote.
-		options.logf("resolve %s: download remote", rel)
-		if _, err := download(ctx, c, a, pwd, r.URL, p, r.ETag, &before, options.transfer("Downloading", rel, 1, 1, -1)); err != nil {
-			if errors.Is(err, errLocalChanged) {
-				return recordAgain("local file changed during resolution")
-			}
-			if errors.Is(err, errPrecondition) {
-				return recordAgain("remote changed during resolution")
-			}
-			return nil, false, err
-		}
-		return baselineAfterDownload(ctx, db, mappingID, rel, p, r)
+		return saveTransfer(ctx, db, mappingID, rel, r.ETag, received)
 	}
-}
-
-// baselineAfterDownload records the downloaded file as the new baseline and clears its conflict.
-func baselineAfterDownload(ctx context.Context, db *sql.DB, mappingID, rel, p string, r remoteFile) (*baselineEntry, bool, error) {
-	h, err := fileHash(ctx, p)
+	copyPath, err := conflictCopyPath(p)
 	if err != nil {
-		return nil, false, err
+		return err
 	}
-	if err := saveBaseline(ctx, db, mappingID, rel, r.ETag, h); err != nil {
-		return nil, false, err
+	options.logf("resolve %s: keep local as %s", rel, filepath.Base(copyPath))
+	if err := os.Rename(p, copyPath); err != nil {
+		_ = os.Remove(copyPath)
+		return err
 	}
-	if err := clearConflict(ctx, db, mappingID, rel); err != nil {
-		return nil, false, err
+	if err := os.Rename(incoming, p); err != nil {
+		if rerr := os.Rename(copyPath, p); rerr != nil {
+			return fmt.Errorf("keep both failed (%v) and local file could not be restored from %s: %v", err, copyPath, rerr)
+		}
+		return err
 	}
-	return &baselineEntry{rel, r.ETag, h}, false, nil
+	return saveTransfer(ctx, db, mappingID, rel, r.ETag, received)
 }

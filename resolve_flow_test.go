@@ -14,6 +14,9 @@ func TestResolveConflictThroughQueue(t *testing.T) {
 	ctx := context.Background()
 	old := davClient
 	defer func() { davClient = old }()
+	oldTrash := trashItem
+	defer func() { trashItem = oldTrash }()
+	trashItem = os.Remove // the real trash needs the desktop app
 	davClient = &http.Client{Transport: mockDAV(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case "PROPFIND":

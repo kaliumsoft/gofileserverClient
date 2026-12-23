@@ -17,3 +17,6 @@ func flockFile(f *os.File) error {
 	}
 	return err
 }
+
+// diskFull reports that the local disk or the user's quota has no room left.
+func diskFull(err error) bool { return errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT) }
