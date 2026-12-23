@@ -638,7 +638,7 @@ func saveMapping(ctx context.Context, editing, accountID, remotePath, local stri
 	if e != nil {
 		return e
 	}
-	if within(dataDir, abs) || within(abs, dataDir) || within(realData, realAbs) || within(realAbs, realData) {
+	if overlapsAny(dataDir, []string{abs}) || overlapsAny(realData, []string{realAbs}) {
 		return errors.New("local sync folder cannot contain or be inside app data")
 	}
 	all, e := mappings(ctx)
@@ -655,9 +655,7 @@ func saveMapping(ctx context.Context, editing, accountID, remotePath, local stri
 		if other == "" {
 			other = m.Local
 		}
-		a, _ := filepath.Rel(other, realAbs)
-		b, _ := filepath.Rel(realAbs, other)
-		if a == "." || b == "." || (!strings.HasPrefix(a, ".."+string(filepath.Separator)) && a != "..") || (!strings.HasPrefix(b, ".."+string(filepath.Separator)) && b != "..") {
+		if overlapsAny(realAbs, []string{other}) {
 			return errors.New("local sync folders cannot overlap")
 		}
 	}

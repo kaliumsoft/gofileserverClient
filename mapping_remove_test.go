@@ -9,7 +9,7 @@ import (
 )
 
 func TestOverlapsAny(t *testing.T) {
-	remaining := []string{"/data/photos", "/data/docs/work"}
+	remaining := []string{filepath.FromSlash("/data/photos"), filepath.FromSlash("/data/docs/work")}
 	cases := map[string]bool{
 		"/data/photos":      true,  // same folder
 		"/data":             true,  // contains a remaining folder
@@ -17,9 +17,10 @@ func TestOverlapsAny(t *testing.T) {
 		"/data/docs":        true,  // contains a remaining folder
 		"/data/photos-old":  false, // prefix only, not a path parent
 		"/data/music":       false,
+		"D:/data/photos":    false, // another drive
 	}
 	for folder, want := range cases {
-		if got := overlapsAny(folder, remaining); got != want {
+		if got := overlapsAny(filepath.FromSlash(folder), remaining); got != want {
 			t.Errorf("overlapsAny(%q) = %v, want %v", folder, got, want)
 		}
 	}

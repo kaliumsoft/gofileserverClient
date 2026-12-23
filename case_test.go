@@ -4,17 +4,22 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
-// ignoresCase reports whether the test disk takes "Probe" and "pROBE" for one file. In CI the disk of the macOS job does.
-func (r *rig) ignoresCase() bool {
-	r.write("Probe", "")
-	_, err := os.Lstat(r.path("pROBE"))
-	r.check(os.Remove(r.path("Probe")))
+// oneFile reports whether the test disk takes two names for one file.
+func (r *rig) oneFile(a, b string) bool {
+	r.write(a, "")
+	_, err := os.Lstat(r.path(b))
+	r.check(os.Remove(r.path(a)))
 	return err == nil
 }
+
+// In CI the disk of the macOS job ignores case.
+func (r *rig) ignoresCase() bool { return r.oneFile("Probe", "pROBE") }
 
 func (r *rig) needsDiskThatIgnoresCase() {
 	r.Helper()
@@ -27,24 +32,30 @@ func (r *rig) needsDiskThatIgnoresCase() {
 func TestCaseChangesOnTheServer(t *testing.T) {
 	r := newRig(t)
 	r.needsDiskThatIgnoresCase()
-	for _, p := range []string{"Foo.txt", "Docs/Old/a.txt", "Docs/gone.txt", "\u00c9t\u00e9.txt"} {
+	before, after := "\u00c9t\u00e9.txt", "E\u0301te\u0301.txt" // the same letters in the other Unicode form
+	if !r.oneFile(before, after) {
+		after = "\u00e9t\u00e9.txt" // Windows disks tell the forms apart, but not the case of these letters
+	}
+	for _, p := range []string{"Foo.txt", "Docs/Old/a.txt", "Docs/gone.txt", before} {
 		r.dav.put(p, p)
 	}
 	r.mustSync()
-	for _, p := range []string{"Foo.txt", "Docs", "\u00c9t\u00e9.txt"} {
+	for _, p := range []string{"Foo.txt", "Docs", before} {
 		r.dav.rm(p)
 	}
 	r.dav.put("foo.txt", "Foo.txt")
 	r.dav.put("docs/old/a.txt", "Docs/Old/a.txt")
-	r.dav.put("E\u0301te\u0301.txt", "\u00c9t\u00e9.txt") // the same letters in the other Unicode form
+	r.dav.put(after, before)
 	r.write("Docs/Old/new.txt", "new")
 	for range 3 {
 		r.mustSync()
 	}
-	if got, want := r.dav.tree(), "E\u0301te\u0301.txt docs/ docs/old/ docs/old/a.txt docs/old/new.txt foo.txt"; got != want {
+	want := []string{after, "docs/", "docs/old/", "docs/old/a.txt", "docs/old/new.txt", "foo.txt"}
+	slices.Sort(want)
+	if got := r.dav.tree(); got != strings.Join(want, " ") {
 		t.Fatalf("server %q, want %q", got, want)
 	}
-	for _, p := range []string{"Foo.txt", "Docs/Old/a.txt", "\u00c9t\u00e9.txt"} {
+	for _, p := range []string{"Foo.txt", "Docs/Old/a.txt", before} {
 		if got := r.read(p); got != p {
 			t.Fatalf("local %s has %q", p, got)
 		}
@@ -182,5 +193,25 @@ func TestUnselectedFolderWithSelectedTwin(t *testing.T) {
 	r.check(os.Mkdir(r.path("Docs"), 0755))
 	if got := unselectedLocal(r.local, []FolderNode{{Rel: "Docs", Checked: true}, {Rel: "docs"}}); len(got) != 0 {
 		t.Fatalf("would move %v to the trash, which is the selected folder", got)
+	}
+}
+
+// "Photos" and "photos" can be one folder. Then it holds no second sync folder, and is not trashed with another one.
+func TestOverlapAsksTheDisk(t *testing.T) {
+	r := newRig(t)
+	one := r.ignoresCase()
+	dir := t.TempDir()
+	upper, lower := filepath.Join(dir, "Photos"), filepath.Join(dir, "photos")
+	r.check(os.MkdirAll(upper, 0755))
+	r.check(os.MkdirAll(lower, 0755))
+	r.check(addMapping(t.Context(), r.a.ID, "a", upper))
+	if err := addMapping(t.Context(), r.a.ID, "b", filepath.Join(upper, "2023")); err == nil {
+		t.Error("two sync folders overlap")
+	}
+	if err := addMapping(t.Context(), r.a.ID, "c", filepath.Join(lower, "2024")); (err != nil) != one {
+		t.Errorf("one folder %t, second sync folder in it: %v", one, err)
+	}
+	if got := overlapsAny(lower, []string{upper}); got != one {
+		t.Errorf("one folder %t, overlap %t", one, got)
 	}
 }
