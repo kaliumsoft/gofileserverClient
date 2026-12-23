@@ -42,7 +42,7 @@ jobs:
           go-version-file: go.mod
       # Its disk ignores upper and lower case, which the Linux runner cannot test.
       - if: matrix.os == 'macos'
-        run: go test -count=1 -timeout 5m -v ./...
+        run: go test -count=1 -timeout 5m ./...
       - run: scripts/package.sh ${{ matrix.os }}
       - name: Start the packaged Mac app
         if: matrix.os == 'macos'
@@ -54,33 +54,6 @@ jobs:
           name: gofileserver-sync-${{ matrix.os }}
           path: dist/*
           if-no-files-found: error
-
-  windows-test: # temporary
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - continue-on-error: true
-        shell: bash
-        run: go test -count=1 -timeout 10m -v ./...
-      - continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir shots packaged v010
-          gh release download v0.1.0 -p '*windows*' -D v010 && python -m zipfile -e v010/*.zip v010
-          export OLD="$(cygpath -w "$PWD"/v010/gofileserver-sync-windows-amd64/gofileserver-sync.exe)"
-          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -H windowsgui" -o packaged/gofileserver-sync.exe .
-          APP="$(cygpath -w "$PWD"/packaged/gofileserver-sync.exe)" SHOTS="$(cygpath -w "$PWD/shots")" \
-            go test -count=1 -v -timeout 8m -run TestPackagedApp .
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows-shots
-          path: shots
 
   release:
     if: github.ref_type == 'tag'

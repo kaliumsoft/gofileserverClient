@@ -29,9 +29,8 @@ and Ubuntu). Windows uses WebView2. macOS needs version 13 or later.
 The macOS app is not signed with an Apple Developer ID, so macOS blocks it at
 first. Open it once and choose Done, not Move to Trash. Then choose Open Anyway
 in System Settings under Privacy & Security. Allow access to the local network
-if your server is in it.
-After an update, macOS asks again whether the app may read its saved passwords.
-The command line is inside the app:
+if your server is in it. After an update, macOS asks again whether the app may
+read its saved passwords. The command line is inside the app:
 
 ```sh
 "/Applications/GoFileServer Sync.app/Contents/MacOS/GoFileServer Sync" help
