@@ -27,7 +27,6 @@ Users configure multiple server accounts and map remote folders to local folders
 - The intended product supports two-way file sync, exclusions, continuous local watching, hourly server checks, manual sync, offline recovery, and visible conflict reporting.
 - Local deletions propagate through WebDAV `DELETE`. Unchanged local files affected by remote deletion go to the operating system trash; locally changed files remain and are reported.
 - Conflicting edits preserve the local copy and leave the remote version on the server until the user resolves the conflict.
-- The current implementation is an early MVP: account and mapping setup, manual two-way file sync, conditional WebDAV transfers, and conflict records. Background watching, hourly checks, offline queues, exclusions, and trash integration are not implemented yet.
 - The current desktop app targets Windows, macOS, and Linux. Future Android and iOS apps are a product direction; do not treat them as currently supported.
 - Android and iOS should be considered when shaping shared sync behavior and data contracts, while allowing each platform to use its appropriate interface and filesystem access.
 - Use only existing WebDAV endpoints. Do not require gRPC or new server APIs. WebDAV listings must walk one directory at a time because the server rejects `Depth: infinity`.

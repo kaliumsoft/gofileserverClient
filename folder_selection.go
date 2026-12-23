@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -64,50 +63,19 @@ func (Service) RemoteSubfolders(mappingID, rel string) ([]FolderNode, error) {
 		}
 	}
 	target = ensureSlash(target)
-	rows, err := propfind(ctx, davClient, *a, pwd, target, "1")
-	if err != nil {
-		return nil, err
-	}
-	base, err := url.Parse(target)
+	entries, _, err := listFolder(ctx, davClient, *a, pwd, root, target)
 	if err != nil {
 		return nil, err
 	}
 	nodes := []FolderNode{}
-	for _, row := range rows {
-		prop, ok := row.prop()
-		if !ok {
-			return nil, errors.New("incomplete folder listing from server")
-		}
-		isDir := prop.Resource.Collection != nil
-		child, err := base.Parse(row.Href)
-		if err != nil {
-			return nil, err
-		}
-		if sameURL(target, child.String()) {
+	for _, r := range entries {
+		parent, name := path.Split(r.Rel)
+		// Only root files are listed. Files in subfolders follow their folder's selection.
+		if strings.TrimSuffix(parent, "/") != rel || (!r.Dir && rel != "") {
 			continue
 		}
-		name, err := relativeURL(target, child.String())
-		if err != nil {
-			return nil, err
-		}
-		name = strings.TrimSuffix(name, "/")
-		if name == "" || strings.Contains(name, "/") {
-			continue
-		}
-		if !isDir {
-			// Only root files are listed. Files in subfolders follow their folder's selection.
-			if rel == "" {
-				excluded, _ := excludedPath(name, m.Exclusions)
-				nodes = append(nodes, FolderNode{Rel: name, Name: name, Checked: !excluded, File: true})
-			}
-			continue
-		}
-		childRel := name
-		if rel != "" {
-			childRel = rel + "/" + name
-		}
-		excluded, _ := excludedPath(childRel, m.Exclusions)
-		nodes = append(nodes, FolderNode{Rel: childRel, Name: name, Checked: !excluded})
+		excluded, _ := excludedPath(r.Rel, m.Exclusions)
+		nodes = append(nodes, FolderNode{Rel: r.Rel, Name: name, Checked: !excluded, File: !r.Dir})
 	}
 	// Root files after the folders, sorted by name.
 	slices.SortFunc(nodes, func(x, y FolderNode) int {
@@ -122,9 +90,8 @@ func (Service) RemoteSubfolders(mappingID, rel string) ([]FolderNode, error) {
 	return nodes, nil
 }
 
-// SaveFolderSelection replaces the exclusion rules for the folders in nodes. Rules for
-// other paths, including manual ones, are kept. Unchecked folders are excluded; checked
-// folders under an unchecked folder are re-included with "!".
+// SaveFolderSelection changes the exclusion rules so that they match the checkboxes in nodes. Rules for
+// other paths, including manual ones, are kept.
 // It returns the unselected folders that exist locally, so the UI can offer to trash them.
 func (Service) SaveFolderSelection(mappingID string, nodes []FolderNode) ([]string, error) {
 	ms, err := readMappings(context.Background(), mappingID)
@@ -134,35 +101,18 @@ func (Service) SaveFolderSelection(mappingID string, nodes []FolderNode) ([]stri
 	if len(ms) == 0 {
 		return nil, errors.New("sync folder not found")
 	}
-	// A root file rule is anchored ("/name"); a folder rule is not. Same-named file and folder rules stay apart.
-	known := map[string]bool{}
-	for _, n := range nodes {
-		known[ruleKey(n.Rel, n.File)] = true
-	}
-	var rules []string
-	for _, r := range ms[0].Exclusions {
-		body := strings.TrimSuffix(strings.TrimPrefix(r, "!"), "/")
-		anchored := strings.HasPrefix(body, "/")
-		if !known[ruleKey(strings.TrimPrefix(body, "/"), anchored)] {
-			rules = append(rules, r)
-		}
-	}
-	rules = append(rules, selectionRules(nodes)...)
+	rules := selectionRules(ms[0].Exclusions, nodes)
 	if err := (Service{}).SaveExclusions(mappingID, strings.Join(rules, "\n")); err != nil {
 		return nil, err
 	}
 	return unselectedLocal(ms[0].Local, nodes), nil
 }
 
-func ruleKey(rel string, file bool) string {
-	if file {
-		return "/" + rel
-	}
-	return rel
-}
-
-// selectionRules turns checkbox state into exclusion rules, ancestors first.
-func selectionRules(nodes []FolderNode) []string {
+// selectionRules returns rules changed so that they give every node its checkbox state, ancestors first.
+// A node that already has the right state changes nothing, so rules of folders that were not opened stay.
+// Its own rules are anchored and literal: they match this one path, not the same name deeper down.
+func selectionRules(rules []string, nodes []FolderNode) []string {
+	rules = slices.Clone(rules)
 	sorted := slices.Clone(nodes)
 	slices.SortFunc(sorted, func(x, y FolderNode) int {
 		dx, dy := strings.Count(x.Rel, "/"), strings.Count(y.Rel, "/")
@@ -171,29 +121,23 @@ func selectionRules(nodes []FolderNode) []string {
 		}
 		return strings.Compare(x.Rel, y.Rel)
 	})
-	unchecked := map[string]bool{}
 	for _, n := range sorted {
-		if !n.Checked {
-			unchecked[n.Rel] = true
+		right := func() bool {
+			excluded, _ := excludedPath(n.Rel, rules)
+			return excluded != n.Checked
 		}
-	}
-	var rules []string
-	for _, n := range sorted {
-		coveredByAncestor := false
-		for p := path.Dir(n.Rel); p != "." && p != "/"; p = path.Dir(p) {
-			if unchecked[p] {
-				coveredByAncestor = true
-				break
-			}
+		if right() {
+			continue
 		}
-		switch {
-		case !n.Checked && !coveredByAncestor && n.File:
-			rules = append(rules, "/"+n.Rel) // root files: anchored, so same-named files in subfolders keep syncing
-		case !n.Checked && !coveredByAncestor:
-			rules = append(rules, n.Rel)
-		case n.Checked && coveredByAncestor:
-			rules = append(rules, "!"+n.Rel)
+		own := "/" + literalRule(n.Rel)
+		rules = slices.DeleteFunc(rules, func(rule string) bool { return strings.TrimPrefix(rule, "!") == own })
+		if right() {
+			continue
 		}
+		if n.Checked {
+			own = "!" + own
+		}
+		rules = append(rules, own)
 	}
 	return rules
 }

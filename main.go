@@ -342,7 +342,7 @@ func runCLI(args []string) error {
 	return failedErr(failed)
 }
 
-// syncFailures counts sync folders that failed, so the CLI can exit non-zero.
+// syncFailures counts sync folders that failed or left files out, so the CLI can exit non-zero.
 func syncFailures(result any) int {
 	rows, ok := result.([]SyncResult)
 	if !ok {
@@ -350,7 +350,7 @@ func syncFailures(result any) int {
 	}
 	n := 0
 	for _, r := range rows {
-		if strings.HasPrefix(r.Message, syncFailedPrefix) {
+		if strings.HasPrefix(r.Message, syncFailedPrefix) || strings.HasSuffix(r.Message, notSyncedSuffix) {
 			n++
 		}
 	}
@@ -361,7 +361,7 @@ func failedErr(n int) error {
 	if n == 0 {
 		return nil
 	}
-	return fmt.Errorf("%d sync folder(s) failed", n)
+	return fmt.Errorf("%d sync folder(s) failed or incomplete", n)
 }
 
 func printCLIHelp() {

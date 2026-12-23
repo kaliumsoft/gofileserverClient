@@ -76,7 +76,7 @@ The client uses the server's existing WebDAV interface only. No gRPC or new serv
 - On conflicting edits, preserve the local copy, leave the remote copy on the server, and report the conflict. Never silently overwrite either version.
 - Propagate local deletion with WebDAV `DELETE`; the server owns remote trash behavior.
 - When a remote file is deleted, move an unchanged matching local file to the operating system trash. Preserve and report a locally changed file.
-- Store app passwords in the operating system credential vault. If unavailable, fail with a clear error; never store plaintext credentials.
+- Store app passwords in the operating system credential vault. If unavailable, store them in a file that only the user can read.
 
 ## Architecture
 
@@ -117,15 +117,18 @@ Compare local state and remote state with the last successful baseline:
 
 - Changed locally only: upload, conditional on the baseline remote ETag.
 - Changed remotely only: download to a temporary file, verify transfer completion, then atomically replace the local file.
-- Changed on both sides: preserve local data, do not overwrite remote data, and surface a conflict requiring user action.
+- Changed on both sides: compare the contents first; equal files are not a conflict. Otherwise preserve local data, do not overwrite remote data, and surface a conflict requiring user action.
 - New local file: upload unless excluded.
 - New remote file: download unless excluded.
 - Local deletion: issue remote `DELETE` only when the baseline confirms the remote item is still the same version. If remote changed independently, report conflict and preserve remote data.
 - Remote deletion: move unchanged local copy to OS trash. If local content changed since baseline, leave it in place and report conflict.
+- Order: deletions on the server come last, after all uploads, because a renamed file looks like a deletion plus a new file. A deletion waits while a local file that may be the same one could not be uploaded.
+- Deleted folder: remove it on the other side only when it is empty there. Each complete run records the folders that both sides have. Without that record, a folder on one side is a new one.
+- Path that cannot be synced (symbolic link, unreadable file, refusal by the server, name the system does not allow): list it with its cause, leave it and everything below it alone, and go on. Only a lost connection, a refused login, a full disk or Stop ends a run.
 - Excluded path: do not download or upload its contents. Persist exclusions and never interpret excluded remote files as local deletions.
 - Offline: retain queued intent and baseline; retry safely after connectivity returns. Reconcile current state before replaying destructive operations.
 
-For conflicting files, retain the original local pathname and do not download over it. Report the remote ETag and local state in the conflict view. User resolution can be added after v1; until then, the conflict remains visible and blocks automatic action on that path.
+For conflicting files, retain the original local pathname and do not download over it. Report the remote ETag and local state in the conflict view. The conflict stays visible and blocks automatic action on that path until the user keeps the local version, the server's version (the local one goes to the OS trash), or both.
 
 ## User experience
 

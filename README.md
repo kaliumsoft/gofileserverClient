@@ -81,9 +81,7 @@ in place. Old mapping databases remain on disk.
 
 Accounts and folder settings live in `settings.db`. Each sync folder has a
 separate database at `mappings/<mapping-id>.sqlite3` under MyGo's app data
-directory. Existing data migrates automatically from `sync.sqlite3`; that old
-file stays as a backup. Baselines, conflicts, exclusions, and pending state
-move into each folder database the first time that folder is opened.
+directory, with its sync history, conflicts and exclusions.
 
 `add-account` prompts for the app password without echo when run in a
 terminal. It also reads the password from stdin when piped. HTTP is supported,
@@ -92,6 +90,10 @@ networks. `add-mapping` takes a path relative to the selected account's user
 folder, such as `Documents/Projects`; use `.` for that folder's root.
 `sync --verbose` lists file actions; `sync --progress` reports remote scan
 counts and per-file transfer bytes and percentages.
+
+A path that cannot be synced, such as a symbolic link or a file that the server
+refuses, does not stop the rest. `conflicts` lists it with its cause, and `sync`
+then exits with an error status. Exclude such a path to leave it out for good.
 
 The current app provides account and folder setup, two-way sync, conditional
 WebDAV transfers, and visible conflict records. It preserves files on ambiguous

@@ -166,7 +166,6 @@ form > button { align-self: end; }
   background: var(--surface); font-size: 14px; overflow-wrap: anywhere;
 }
 .mapping-details { display: grid; gap: 4px; align-content: center; min-width: 0; }
-.mapping-pause { grid-column: 2; grid-row: 1; }
 .mapping-more-wrap { position: relative; display: inline-flex; }
 .mapping-more { min-width: 36px; padding: 0 8px; font-size: 18px; line-height: 1; }
 .mapping-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; display: grid; gap: 6px; min-width: 170px; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
@@ -217,7 +216,6 @@ dialog p:first-child, dialog h2 { color: var(--text); }
 dialog button { margin-top: 4px; }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .dialog-buttons button { margin-top: 0; }
-.folder-file { color: var(--muted); font-size: 14px; }
 #trash-excluded ul { margin: 0 0 12px; padding: 8px 12px; max-height: 160px; overflow: auto; list-style: none; border: 1px solid var(--border); border-radius: 8px; color: var(--text); font: 13px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; }
 #trash-excluded li { overflow-wrap: anywhere; }
 #trash-excluded .remove-choice { margin-top: 0; }
@@ -248,7 +246,6 @@ dialog button { margin-top: 4px; }
   form { grid-template-columns: 1fr; }
   label:first-child { grid-column: auto; }
   .mapping { grid-template-columns: 1fr; }
-  .mapping-pause { grid-column: 1; grid-row: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {
