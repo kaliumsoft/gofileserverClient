@@ -1,0 +1,172 @@
+package client
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+
+	"github.com/egoist/mygo"
+)
+
+type Service struct{}
+
+func (Service) Accounts() ([]Account, error)   { return accounts(context.Background()) }
+func (Service) Mappings() ([]Mapping, error)   { return mappings(context.Background()) }
+func (Service) Conflicts() ([]Conflict, error) { return conflicts(context.Background()) }
+func (Service) AddAccount(server, username, password, alias string) error {
+	return saveAccount(context.Background(), "", server, username, password, &alias)
+}
+func (Service) EditAccount(id, server, username, password, alias string) error {
+	if id == "" {
+		return fmt.Errorf("account ID required")
+	}
+	return saveAccount(context.Background(), id, server, username, password, &alias)
+}
+func (Service) SyncFolder(id string) ([]SyncResult, error) {
+	if id == "" {
+		return nil, fmt.Errorf("mapping ID required")
+	}
+	return desktop.enqueue(context.Background(), id)
+}
+func (Service) AddMapping(accountID, remote, local string) error {
+	if err := addMapping(context.Background(), accountID, remote, local); err != nil {
+		return err
+	}
+	watchAllMappings()
+	return nil
+}
+func (Service) EditMapping(id, accountID, remote, local string) error {
+	if id == "" {
+		return fmt.Errorf("mapping ID required")
+	}
+	return saveMapping(context.Background(), id, accountID, remote, local)
+}
+func (Service) SetPaused(mappingID string, paused bool) error {
+	if err := setPaused(context.Background(), mappingID, paused); err != nil {
+		return err
+	}
+	state := "idle"
+	message := "Sync resumed"
+	if paused {
+		stopRunning(mappingID)
+		state = "paused"
+		message = "Sync paused"
+	}
+	update := SyncUpdate{mappingID, state, message}
+	desktop.Lock()
+	desktop.status[mappingID] = update // keeps the folder listed in Sync activity
+	desktop.Unlock()
+	emitSyncUpdate(update)
+	if !paused {
+		watchMappingByID(mappingID)
+		syncMappingByID(mappingID)
+	}
+	return nil
+}
+func (Service) SyncNow() ([]SyncResult, error) { return desktop.enqueue(context.Background(), "") }
+func (Service) OpenLocalFolder(id string) error {
+	if id == "" {
+		return fmt.Errorf("mapping ID required")
+	}
+	ms, err := readMappings(context.Background(), id)
+	if err != nil {
+		return err
+	}
+	if len(ms) != 1 {
+		return fmt.Errorf("sync folder not found")
+	}
+	path := ms[0].Local
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("not a local directory: %s", path)
+	}
+	return mygo.Shell.OpenPath(path)
+}
+
+func (Service) PickFolder(current string) (string, error) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: "Choose local sync folder", DefaultPath: current, Directory: true, CreateDirectories: true})
+	if err != nil || len(paths) == 0 {
+		return "", err
+	}
+	return paths[0], nil
+}
+
+// appConfigName is the config folder name, fixed for every build name.
+const appConfigName = "gofileserver-sync"
+
+// Run starts the command line when arguments are given, else the desktop app with the pages in web.
+func Run(web fs.FS) {
+	args, dir := takeConfigFlag(os.Args[1:])
+	separate := dir != "" // --config starts its own instance on purpose
+	if dir == "" {
+		base, err := os.UserConfigDir()
+		if err != nil {
+			log.Fatal(err)
+		}
+		dir = filepath.Join(base, appConfigName)
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	mygo.App.SetPath(mygo.PathUserData, dir)
+	if len(args) > 0 {
+		if err := runCLI(args); err != nil {
+			log.Print(err)
+			os.Exit(1)
+		}
+		return
+	}
+	// Two instances would sync the same folders. The lock is per app name, not per configuration.
+	if !separate && !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+	if err := mygo.Protocol.Handle("gfsync", mygo.FileServer(web)); err != nil {
+		log.Fatal(err)
+	}
+	parallel, err := loadParallel()
+	if err != nil {
+		failStart(dir, err)
+	}
+	desktop.parallel = parallel
+	cpuLevel, err := loadCPULevel()
+	if err != nil {
+		failStart(dir, err)
+	}
+	desktop.cpuLevel = cpuLevel
+	cpuPercent.Store(int64(cpuLevels[cpuLevel]))
+	mygo.Bind(Service{})
+	mygo.App.WhenReady(func() {
+		win := mygo.NewWindow(mygo.WindowOptions{Title: "GoFileServer Sync", Width: 900, Height: 720})
+		win.Page().LoadURL("gfsync://localhost/ui/")
+		mygo.App.OnSecondInstance(func([]string, string) {
+			win.Restore()
+			win.Show() // also focuses
+		})
+		startBackgroundSync()
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// failStart shows why the app cannot start and exits: started from an icon, nobody sees the log.
+// A dialog works only after App.Run.
+func failStart(dir string, err error) {
+	text := fmt.Sprintf("%s\n\n%v", filepath.Join(dir, "settings.db"), err)
+	log.Print("cannot read settings: ", text)
+	mygo.App.WhenReady(func() {
+		mygo.Dialog.Error("GoFileServer Sync cannot read its settings", text)
+		mygo.App.Exit(1)
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Print(err)
+	}
+	os.Exit(1)
+}
