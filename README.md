@@ -62,16 +62,20 @@ this off in Sync settings to run one folder at a time. Running jobs finish
 when the setting changes. Up and Down reorder waiting folders. Stop cancels
 one run and Stop all clears the queue and cancels all current runs. Completed
 changes stay in place. Pause a folder to prevent future automatic runs.
+Within a folder, small files (up to 8 MiB) are downloaded four at a time,
+larger ones one after another.
 
 Listing progress uses the previous completed remote listing as an estimate.
 The first scan shows files found. Counts exclude ignored files and folders.
 After listing, the client knows the exact number of remote files to check.
 
-Use Edit in Sync activity to change a folder’s account or paths. Changes
+Use Edit in Settings to change a folder’s account or paths. Changes
 preserve exclusions and pause the folder with fresh sync history. Review
 both paths before resuming. No files are moved.
 
-The CLI uses the same database and credentials:
+The CLI uses the same database and credentials. On Windows use
+`gofileserver-sync-cli.exe` for commands: `gofileserver-sync.exe` has no
+terminal, so it prints nothing and cannot ask for a password.
 
 ```sh
 go run . accounts

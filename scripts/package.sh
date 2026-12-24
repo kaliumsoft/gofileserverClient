@@ -21,7 +21,11 @@ else
   export GOOS=$1 GOARCH=$arch CGO_ENABLED=0
   bin=gofileserver-sync
   ldflags="-s -w"
-  if [[ $GOOS == windows ]]; then bin+=.exe; ldflags+=" -H windowsgui"; fi
+  if [[ $GOOS == windows ]]; then
+    # A program built with windowsgui gets no terminal, so commands need a second one without it.
+    go build -trimpath -ldflags="$ldflags" -o "dist/$name/$bin-cli.exe" .
+    bin+=.exe; ldflags+=" -H windowsgui"
+  fi
   go build -trimpath -ldflags="$ldflags" -o "dist/$name/$bin" .
 fi
 cp LICENSE README.md "dist/$name/"

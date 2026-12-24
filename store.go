@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +34,18 @@ type Mapping struct {
 	Local       string   `json:"local"`
 	Paused      bool     `json:"paused"`
 	Exclusions  []string `json:"exclusions"`
+	Error       string   `json:"error"` // why the folder cannot be used, "" when it can
 }
+
+// historyErr is not nil when the folder's database cannot be read. Its exclusions are then unknown,
+// so nothing may sync it or save rules from the empty list.
+func (m Mapping) historyErr() error {
+	if m.Error == "" {
+		return nil
+	}
+	return errors.New(m.Error)
+}
+
 type Conflict struct {
 	MappingID string `json:"mappingId"`
 	Path      string `json:"path"`
@@ -117,6 +129,7 @@ func openMappingDB(ctx context.Context, id string) (*sql.DB, error) {
 		`CREATE TABLE IF NOT EXISTS conflict_versions(mapping_id TEXT NOT NULL,path TEXT NOT NULL,etag TEXT NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
 		`CREATE TABLE IF NOT EXISTS filestat(mapping_id TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL,mtime INTEGER NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
 		`CREATE TABLE IF NOT EXISTS folders(mapping_id TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
+		`CREATE TABLE IF NOT EXISTS listings(mapping_id TEXT NOT NULL,path TEXT NOT NULL,etag TEXT NOT NULL,entries TEXT NOT NULL,PRIMARY KEY(mapping_id,path))`,
 	} {
 		if _, err = db.ExecContext(ctx, q); err != nil {
 			db.Close()
@@ -170,6 +183,30 @@ func migrateMappingData(ctx context.Context, target *sql.DB, id string) error {
 		return err
 	}
 	_, err = target.ExecContext(ctx, "INSERT OR REPLACE INTO state(key,value) VALUES('legacy_migrated','1')")
+	return err
+}
+
+// getSetting reads one app setting; ok is false when it was never saved.
+func getSetting(ctx context.Context, key string) (value string, ok bool, err error) {
+	db, err := openDB(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	defer db.Close()
+	err = db.QueryRowContext(ctx, "SELECT value FROM registry_state WHERE key=?", key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return value, err == nil, err
+}
+
+func setSetting(ctx context.Context, key, value string) error {
+	db, err := openDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	_, err = db.ExecContext(ctx, "INSERT OR REPLACE INTO registry_state(key,value) VALUES(?,?)", key, value)
 	return err
 }
 
@@ -242,20 +279,33 @@ func readMappings(ctx context.Context, id string) ([]Mapping, error) {
 				m.RemoteLabel = alias + ":" + relative
 			}
 		}
-		mappingDB, e := openMappingDB(ctx, m.ID)
+		m.Exclusions, e = readExclusions(ctx, m.ID)
 		if e != nil {
-			return nil, e
-		}
-		ex, e := queryRows(ctx, mappingDB, "SELECT path FROM exclusions WHERE mapping_id=? ORDER BY rowid", m.ID)
-		mappingDB.Close()
-		if e != nil {
-			return nil, e
-		}
-		m.Exclusions = make([]string, 0, len(ex))
-		for _, x := range ex {
-			m.Exclusions = append(m.Exclusions, storedRule(x[0].(string)))
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			// One damaged database must not block the other folders.
+			m.Exclusions = []string{}
+			m.Error = "sync history cannot be read: " + e.Error() + ". If this stays, remove the sync folder in Settings and add it again."
 		}
 		out = append(out, m)
+	}
+	return out, nil
+}
+
+func readExclusions(ctx context.Context, id string) ([]string, error) {
+	db, e := openMappingDB(ctx, id)
+	if e != nil {
+		return nil, e
+	}
+	defer db.Close()
+	rows, e := queryRows(ctx, db, "SELECT path FROM exclusions WHERE mapping_id=? ORDER BY rowid", id)
+	if e != nil {
+		return nil, e
+	}
+	out := make([]string, 0, len(rows))
+	for _, x := range rows {
+		out = append(out, storedRule(x[0].(string)))
 	}
 	return out, nil
 }
@@ -301,14 +351,21 @@ func conflicts(ctx context.Context) ([]Conflict, error) {
 	}
 	out := make([]Conflict, 0)
 	for _, m := range ms {
-		db, err := openMappingDB(ctx, m.ID)
-		if err != nil {
-			return nil, err
+		if m.Error != "" {
+			continue // the other folders are still listed
 		}
-		r, err := queryRows(ctx, db, "SELECT mapping_id,path,reason FROM conflicts ORDER BY path")
-		db.Close()
+		var r [][]any
+		db, err := openMappingDB(ctx, m.ID)
+		if err == nil {
+			r, err = queryRows(ctx, db, "SELECT mapping_id,path,reason FROM conflicts ORDER BY path")
+			db.Close()
+		}
 		if err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			out = append(out, Conflict{m.ID, ".", notSyncedPrefix + "the list of conflicts cannot be read: " + err.Error()})
+			continue
 		}
 		for _, v := range r {
 			out = append(out, Conflict{v[0].(string), v[1].(string), v[2].(string)})
@@ -405,10 +462,6 @@ func deleteCredential(id string) error {
 	return err
 }
 
-func addAccount(ctx context.Context, server, username, password string) error {
-	return saveAccount(ctx, "", server, username, password, nil)
-}
-
 func saveAccount(ctx context.Context, id, server, username, password string, alias *string) error {
 	u, e := url.Parse(strings.TrimSpace(server))
 	if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
@@ -460,7 +513,30 @@ func saveAccount(ctx context.Context, id, server, username, password string, ali
 	if len(rows) == 0 || rows[0].Href == "" {
 		return errors.New("server did not return a WebDAV folder")
 	}
+	a.Username = serverSpelling(root, rows[0].Href, a.Username)
 	return changeAccount(ctx, id, &a, password, alias == nil)
+}
+
+// serverSpelling returns the user name as href writes it, when only upper and lower case differ from root.
+// goFileServer ignores case at login but answers with the stored name, and every later path must match that.
+func serverSpelling(root, href, username string) string {
+	segments := func(s string) []string {
+		u, err := url.Parse(s)
+		if err != nil {
+			return nil
+		}
+		parts := strings.Split(strings.TrimSuffix(u.EscapedPath(), "/"), "/")
+		for i, part := range parts {
+			parts[i], _ = url.PathUnescape(part) // EscapedPath has only valid escapes
+		}
+		return parts
+	}
+	want, got := segments(root), segments(href)
+	last := len(want) - 1
+	if len(got) != len(want) || !slices.Equal(want[:last], got[:last]) || !strings.EqualFold(want[last], got[last]) {
+		return username
+	}
+	return got[last]
 }
 
 func removeAccount(ctx context.Context, id string) error {
@@ -551,6 +627,9 @@ func changeAccount(ctx context.Context, id string, next *Account, password strin
 					return errors.New("mapping changed during edit")
 				}
 				m := ms[0]
+				if err := m.historyErr(); err != nil {
+					return fmt.Errorf("%s: %w", m.RemoteLabel, err)
+				}
 				suffix, ok := strings.CutPrefix(m.Remote, oldRoot)
 				if !ok || (suffix != "" && !strings.HasPrefix(suffix, "/")) {
 					return errors.New("mapping outside account root")
@@ -666,6 +745,11 @@ func saveMapping(ctx context.Context, editing, accountID, remotePath, local stri
 	if editing != "" && old == nil {
 		return errors.New("sync folder not found")
 	}
+	if old != nil {
+		if err := old.historyErr(); err != nil {
+			return err // the edit would drop the exclusions
+		}
+	}
 	var found *Account
 	for _, a := range acc {
 		if a.ID == accountID {
@@ -726,7 +810,7 @@ func resolveExisting(p string) (string, error) {
 
 func remoteFolderURL(account Account, relative string) (string, error) {
 	relative = strings.TrimSpace(strings.ReplaceAll(relative, "\\", "/"))
-	if strings.ContainsRune(relative, 0) || strings.Contains(relative, ":") || path.IsAbs(relative) {
+	if strings.ContainsRune(relative, 0) || path.IsAbs(relative) {
 		return "", errors.New("remote folder must be a relative path from the account root")
 	}
 	relative = path.Clean(relative)

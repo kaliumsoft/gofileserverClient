@@ -15,12 +15,15 @@
           <p class="intro">Connect an account and choose folders to sync both ways.</p>
         </div>
       </header>
+      <div class="top-bar">
       <nav class="tabs" role="tablist" aria-label="Sections">
         <button type="button" class="tab" role="tab" data-tab="activity" aria-selected="true">Activity</button>
         <button type="button" class="tab" role="tab" data-tab="search" aria-selected="false">Search</button>
         <button type="button" class="tab" role="tab" data-tab="settings" aria-selected="false">Settings</button>
         <button type="button" class="tab" role="tab" data-tab="messages" aria-selected="false">Messages</button>
       </nav>
+      <pre id="status" role="status" aria-live="polite" tabindex="0"></pre>
+      </div>
       <div class="tab-panel" id="panel-activity" role="tabpanel">
       <section>
         <div class="section-heading"><div><h2>Sync activity</h2><p>All sync folders. Change folders in Settings.</p></div></div>
@@ -31,7 +34,6 @@
           <span id="queue-summary" role="status"></span>
         </div>
       </section>
-        <pre id="status" role="status" aria-live="polite"></pre>
         <div id="background-status" role="status"></div>
       </div>
       <div class="tab-panel" id="panel-search" role="tabpanel" hidden>
@@ -137,8 +139,9 @@
             <p>Remote files stay on the server.</p>
             <fieldset class="remove-choice">
               <legend id="remove-account-local-legend">Local folders</legend>
-              <label><input type="radio" name="account-local" value="trash" checked> Move local folders to trash</label>
-              <label><input type="radio" name="account-local" value="keep"> Keep local folders</label>
+              <label><input type="radio" name="account-local" value="keep" checked> Keep local folders</label>
+              <label><input type="radio" name="account-local" value="trash" aria-describedby="remove-account-note"> Move local folders to trash</label>
+              <p id="remove-account-note">This includes files that are not on the server yet.</p>
             </fieldset>
             <p id="remove-error" role="alert"></p>
             <button type="button" class="secondary" id="keep-account" autofocus>Cancel</button>
@@ -149,8 +152,9 @@
             <p>Remote files stay on the server. Sync history is forgotten.</p>
             <fieldset class="remove-choice">
               <legend>Local folder</legend>
-              <label><input type="radio" name="mapping-local" value="trash" checked> Move local folder to trash</label>
-              <label><input type="radio" name="mapping-local" value="keep"> Keep local folder</label>
+              <label><input type="radio" name="mapping-local" value="keep" checked> Keep local folder</label>
+              <label><input type="radio" name="mapping-local" value="trash" aria-describedby="remove-mapping-note"> Move local folder to trash</label>
+              <p id="remove-mapping-note">This includes files that are not on the server yet.</p>
             </fieldset>
             <p id="remove-mapping-error" role="alert"></p>
             <button type="button" class="secondary" id="keep-mapping" autofocus>Cancel</button>
@@ -196,7 +200,7 @@
             <button type="button" id="rules-save">Save exclusions</button>
           </div>
         </dialog>
-      <footer>Protected by conditional WebDAV requests · Credentials stored by your operating system</footer>
+      <footer>Protected by conditional WebDAV requests · Credentials kept in your system vault or a private file</footer>
     </main>
     <script type="module" src="main.js"></script>
   <div id="debug-stats" class="debug-stats" aria-hidden="true"></div>

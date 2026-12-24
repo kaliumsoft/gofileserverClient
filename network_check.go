@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -36,7 +39,10 @@ func checkServer(ctx context.Context, a Account, pwd []byte, target string) erro
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("%w: %v", errUnreachable, err)
+		if certError(err) != nil {
+			return err // the server did answer
+		}
+		return fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	res.Body.Close()
 	return nil
@@ -78,9 +84,40 @@ func (e *statusErr) Unwrap() error {
 
 // isConnectionLoss reports errors that mean the connection dropped, so the folder should retry.
 func isConnectionLoss(err error) bool {
+	if certError(err) != nil {
+		return false // trying again does not help
+	}
 	var urlErr *url.Error
 	return errors.Is(err, errUnreachable) || errors.Is(err, errServerDown) || errors.Is(err, errStalled) ||
 		errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &urlErr)
+}
+
+// certError returns why the certificate of the server is not accepted, or nil.
+func certError(err error) error {
+	var cert *tls.CertificateVerificationError
+	if errors.As(err, &cert) {
+		return cert.Err
+	}
+	return nil
+}
+
+// shortCause names why the connection was lost, without the URL and the addresses, which make the status too long.
+func shortCause(err error) string {
+	var errno syscall.Errno
+	var dns *net.DNSError
+	var network net.Error
+	var request *url.Error
+	switch {
+	case errors.As(err, &errno):
+		return errno.Error()
+	case errors.As(err, &dns):
+		return dns.Err
+	case errors.As(err, &network) && network.Timeout():
+		return "no answer in time"
+	case errors.As(err, &request):
+		return reasonFor(request.Err)
+	}
+	return reasonFor(err)
 }
 
 // netReader reads an answer. A failed read gets the type that the client uses for all its other errors,

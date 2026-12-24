@@ -42,11 +42,13 @@ func lockMappingFile(id string) (func(), error) {
 	return func() { f.Close() }, nil // closing the file releases the lock
 }
 
+var errSyncRunning = errors.New("sync or account change in progress, retry when finished")
+
 // tryLockMapping takes the in-process and cross-process locks without waiting.
 func tryLockMapping(id string) (func(), error) {
 	mu := mappingLock(id)
 	if !mu.TryLock() {
-		return nil, errors.New("sync or account change in progress, retry when finished")
+		return nil, errSyncRunning
 	}
 	unlock, err := lockMappingFile(id)
 	if err != nil {

@@ -15,20 +15,14 @@ import (
 var nextcloudExclusions string
 
 func (Service) GlobalExclusions() (string, error) {
-	ctx := context.Background()
-	db, err := openDB(ctx)
+	value, ok, err := getSetting(context.Background(), "global_exclusions")
 	if err != nil {
 		return "", err
 	}
-	defer db.Close()
-	rows, err := queryRows(ctx, db, "SELECT value FROM registry_state WHERE key='global_exclusions'")
-	if err != nil {
-		return "", err
-	}
-	if len(rows) == 0 {
+	if !ok {
 		return strings.TrimSpace(nextcloudExclusions), nil
 	}
-	return rows[0][0].(string), nil
+	return value, nil
 }
 
 func (Service) SaveExclusions(id, text string) error {
@@ -51,21 +45,18 @@ func (Service) SaveExclusions(id, text string) error {
 		rules = append(rules, rule)
 	}
 	ctx := context.Background()
-	registry, err := openDB(ctx)
-	if err != nil {
-		return err
-	}
-	defer registry.Close()
 	if id == "" {
-		_, err = registry.ExecContext(ctx, "INSERT OR REPLACE INTO registry_state(key,value) VALUES('global_exclusions',?)", strings.Join(rules, "\n"))
-		return err
+		return setSetting(ctx, "global_exclusions", strings.Join(rules, "\n"))
 	}
-	found, err := queryRows(ctx, registry, "SELECT 1 FROM mappings WHERE id=?", id)
+	ms, err := readMappings(ctx, id)
 	if err != nil {
 		return err
 	}
-	if len(found) == 0 {
+	if len(ms) == 0 {
 		return errors.New("sync folder not found")
+	}
+	if err := ms[0].historyErr(); err != nil {
+		return err
 	}
 	db, err := openMappingDB(ctx, id)
 	if err != nil {

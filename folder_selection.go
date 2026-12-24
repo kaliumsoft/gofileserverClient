@@ -31,6 +31,9 @@ func (Service) RemoteSubfolders(mappingID, rel string) ([]FolderNode, error) {
 		return nil, errors.New("sync folder not found")
 	}
 	m := ms[0]
+	if err := m.historyErr(); err != nil {
+		return nil, err
+	}
 	if rel != "" {
 		rel = path.Clean(strings.ReplaceAll(rel, "\\", "/"))
 		if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") || path.IsAbs(rel) {
@@ -100,6 +103,9 @@ func (Service) SaveFolderSelection(mappingID string, nodes []FolderNode) ([]stri
 	}
 	if len(ms) == 0 {
 		return nil, errors.New("sync folder not found")
+	}
+	if err := ms[0].historyErr(); err != nil {
+		return nil, err
 	}
 	rules := selectionRules(ms[0].Exclusions, nodes)
 	if err := (Service{}).SaveExclusions(mappingID, strings.Join(rules, "\n")); err != nil {
