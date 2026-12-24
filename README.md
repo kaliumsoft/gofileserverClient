@@ -36,6 +36,11 @@ read its saved passwords. The command line is inside the app:
 "/Applications/GoFileServer Sync.app/Contents/MacOS/GoFileServer Sync" help
 ```
 
+The Windows programs are not signed either. Microsoft Defender may report them
+as `Trojan:Script/Wacatac.H!ml`. This is a guess of its machine-learning model,
+and we consider it a false positive. You can compare your download with
+`SHA256SUMS` in the release, or build the programs from source.
+
 To build against a local MyGo checkout, run `go work init . ../mygo`. Do not
 commit the `go.work` file.
 

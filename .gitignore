@@ -3,6 +3,7 @@
 /gofileserverclient
 /gofileserverclient.exe
 /dist/
+/mygo_windows_*.syso
 .omc/
 __pycache__/
 /HANDOVER.md
