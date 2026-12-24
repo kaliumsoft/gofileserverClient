@@ -34,6 +34,14 @@ func (Service) EditAccount(id, server, username, password, alias string) error {
 	}
 	return saveAccount(context.Background(), id, server, username, password, &alias)
 }
+
+// SignIn adds an account, or renews the password of account id, in the browser. It returns when that ends.
+func (Service) SignIn(id, server, alias string) error {
+	ctx, cancel := startSignIn()
+	defer cancel()
+	return browserSignIn(ctx, id, server, &alias)
+}
+func (Service) SignInCancel() { cancelSignIn() }
 func (Service) SyncFolder(id string) ([]SyncResult, error) {
 	if id == "" {
 		return nil, fmt.Errorf("mapping ID required")

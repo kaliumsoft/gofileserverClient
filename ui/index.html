@@ -79,7 +79,7 @@
           </details>
         </section>
         <section class="subsection">
-          <div class="section-heading"><div><h2>Server account</h2><p>Use an app password. Stored in your system vault, or in a permissions-restricted config file when no vault is available. HTTP sends credentials and files without encryption.</p></div></div>
+          <div class="section-heading"><div><h2>Server account</h2><p>Sign in with your browser, or use an app password. The password is stored in your system vault, or in a permissions-restricted config file when no vault is available. HTTP sends credentials and files without encryption.</p></div></div>
           <div id="account-list" class="mapping-list"></div>
           <details id="account-details" class="add-panel"><summary>Add account</summary>
           <form id="account-form">
@@ -88,7 +88,10 @@
             <label>Username<input name="username" autocomplete="username" placeholder="Username" required></label>
             <label>App password<input name="password" type="password" autocomplete="new-password" placeholder="App password" required></label>
             <button id="account-submit" type="submit">Add account</button>
+            <button type="button" id="account-signin">Sign in with browser</button>
+            <button type="button" class="secondary" id="use-password">Use an app password instead</button>
             <button type="button" class="secondary" id="cancel-edit" hidden>Cancel edit</button>
+            <div id="signin-wait"><span id="signin-message" role="status"></span> <button type="button" class="secondary" id="signin-cancel" hidden>Cancel sign-in</button></div>
           </form>
           </details>
         </section>

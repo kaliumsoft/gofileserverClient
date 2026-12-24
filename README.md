@@ -36,6 +36,11 @@ read its saved passwords. The command line is inside the app:
 "/Applications/GoFileServer Sync.app/Contents/MacOS/GoFileServer Sync" help
 ```
 
+The Windows programs are not signed either. Microsoft Defender may report them
+as `Trojan:Script/Wacatac.H!ml`. This is a guess of its machine-learning model,
+and we consider it a false positive. You can compare your download with
+`SHA256SUMS` in the release, or build the programs from source.
+
 To build against a local MyGo checkout, run `go work init . ../mygo`. Do not
 commit the `go.work` file.
 
@@ -48,6 +53,10 @@ CI tests every push and builds the Linux, Windows and macOS archives with
 git tag -a v0.1.0 -m v0.1.0
 git push origin v0.1.0
 ```
+
+To add an account, enter the server URL and choose **Sign in with browser**, then
+approve in the browser. **Use an app password instead** asks for the user name and
+an app password, as the CLI does.
 
 An optional account alias shortens the displayed remote path to `Work:Documents`.
 Edit only the alias with the password blank. CLI account commands accept
