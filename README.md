@@ -53,6 +53,10 @@ An optional account alias shortens the displayed remote path to `Work:Documents`
 Edit only the alias with the password blank. CLI account commands accept
 `--alias NAME` after the username.
 
+The Search tab finds files and folders on your servers by name, also those that
+are not on this device. It uses Nextcloud's search API
+(`/ocs/v2.php/search/providers/files/search`). Sync works without it.
+
 In the desktop queue, different servers run in parallel by default. Turn
 this off in Sync settings to run one folder at a time. Running jobs finish
 when the setting changes. Up and Down reorder waiting folders. Stop cancels

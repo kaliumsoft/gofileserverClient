@@ -223,6 +223,11 @@ dialog button { margin-top: 4px; }
 #mapping-error:empty { display: none; }
 #mapping-error, #remove-error, #remove-mapping-error, #rules-error, #missing-error { color: var(--danger); }
 
+#search-results h3 { margin: 22px 0 2px; font-size: 14px; overflow-wrap: anywhere; }
+#search-results p { margin: 0 0 10px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+#search-results .mapping > a { align-self: center; }
+#search-results .mapping-details > span:empty { display: none; }
+
 #remote-browser { width: min(440px, 88vw); }
 #remote-location { color: var(--primary); font-weight: 600; }
 #remote-folders { display: grid; gap: 4px; max-height: 40vh; overflow: auto; margin-bottom: 14px; }

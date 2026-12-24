@@ -87,7 +87,7 @@ let savedPalette = null;
 try { savedPalette = localStorage.getItem("palette"); } catch {}
 applyPalette(savedPalette === "kalium" ? "kalium" : "mint");
 
-// Tabs: Activity, Settings, Messages. Only one panel is shown at a time.
+// Tabs: Activity, Search, Settings, Messages. Only one panel is shown at a time.
 function showTab(name) {
   for (const tab of document.querySelectorAll(".tab")) {
     const on = tab.dataset.tab === name;
@@ -196,6 +196,10 @@ async function refresh() {
     return option;
   }));
   if (accounts.some(a => a.id === selected)) select.value = selected;
+  for (const control of [$("#search-term"), $("#search-submit")]) {
+    control.disabled = !accounts.length;
+    control.title = accounts.length ? "" : "Add an account in Settings first";
+  }
   $("#account-list").replaceChildren(...accounts.map(account => {
     const row = document.createElement("div");
     row.className = "mapping";
@@ -457,6 +461,57 @@ $("#account-form").addEventListener("submit", async (event) => {
   } catch (error) { $("#status").textContent = String(error); }
   finally { $("#account-submit").disabled = false; }
 });
+
+// All accounts are asked at once. Each shows its own progress, results or error.
+$("#search-form").onsubmit = (event) => {
+  event.preventDefault();
+  const term = $("#search-term").value.trim();
+  const make = (tag, properties) => Object.assign(document.createElement(tag), properties);
+  $("#search-results").replaceChildren(...Array.from($("#account-select").options, (account) => {
+    const group = make("div");
+    const status = make("p", { role: "status" });
+    const list = make("div", { className: "mapping-list" });
+    const more = make("button", { type: "button", className: "secondary", textContent: "Show more", hidden: true });
+    let cursor = 0;
+    more.onclick = async () => {
+      more.disabled = true;
+      status.textContent = "Searching…";
+      try {
+        const page = await call("Search", account.value, term, cursor);
+        list.append(...page.hits.map(row));
+        cursor = page.next;
+        more.hidden = !cursor;
+        const found = list.children.length;
+        status.textContent = found ? `${found}${cursor ? "+" : ""} found` : `Nothing found for “${term}”.`;
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        more.disabled = false;
+      }
+    };
+    const row = (hit) => {
+      const item = make("article", { className: "mapping" });
+      const details = make("div", { className: "mapping-details" });
+      const local = make("span", { textContent: hit.local ? "Local Path: " : "Only on the server" });
+      if (hit.local) {
+        const show = make("button", { type: "button", className: "text-button local-folder", title: "Show in file manager", textContent: hit.local });
+        show.onclick = async () => {
+          try { await call("ShowLocalFile", hit.local); }
+          catch (error) { status.textContent = error.message; }
+        };
+        local.append(show);
+      }
+      details.append(make("strong", { textContent: hit.name }), make("span", { textContent: hit.folder }), local);
+      item.append(details);
+      // The window opens links with a target in the default browser.
+      if (hit.url) item.append(make("a", { className: "text-button", href: hit.url, target: "_blank", textContent: "Open on server" }));
+      return item;
+    };
+    group.append(make("h3", { textContent: account.textContent }), status, list, more);
+    more.onclick();
+    return group;
+  }));
+};
 
 const browser = $("#remote-browser");
 let browseRequest = 0;

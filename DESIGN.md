@@ -64,7 +64,7 @@ components:
 
 Cross-platform client for Windows, macOS, and Linux. Go owns sync, filesystem access, persistence, WebDAV, and the CLI. MyGo provides the desktop shell and typed Go-to-TypeScript IPC. The client supports multiple servers, multiple accounts, and multiple sync mappings per account.
 
-The client uses the server's existing WebDAV interface only. No gRPC or new server API is required.
+Sync uses the server's existing WebDAV interface only. File search is optional and uses Nextcloud's search API (`/ocs/v2.php/search/providers/files/search`). No gRPC or other server API is required.
 
 ## Goals and decisions
 
@@ -133,7 +133,7 @@ For conflicting files, retain the original local pathname and do not download ov
 
 ## User experience
 
-The UI provides server/account setup, app-password entry, sync mapping creation, remote folder picker, local folder picker, selective file/folder exclusions, and per-mapping pause/resume. A status view shows syncing, idle, offline, and error states. An activity view shows recent transfers and conflicts with a **Sync now** action.
+The UI provides server/account setup, app-password entry, sync mapping creation, remote folder picker, local folder picker, selective file/folder exclusions, and per-mapping pause/resume. A status view shows syncing, idle, offline, and error states. An activity view shows recent transfers and conflicts with a **Sync now** action. A search view asks every account for files and folders by name. Each account shows its own results or error. A result links to the server's web page and, if a sync folder has a copy, shows it in the file manager. It never opens the file itself.
 
 Support multiple mappings, including mappings across different servers and accounts. Validate that local mappings do not overlap in ways that create ambiguous ownership; reject nested local destinations across mappings in v1. Reject a local destination inside the client's own application-data directory.
 

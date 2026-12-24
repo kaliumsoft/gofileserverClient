@@ -17,6 +17,7 @@
       </header>
       <nav class="tabs" role="tablist" aria-label="Sections">
         <button type="button" class="tab" role="tab" data-tab="activity" aria-selected="true">Activity</button>
+        <button type="button" class="tab" role="tab" data-tab="search" aria-selected="false">Search</button>
         <button type="button" class="tab" role="tab" data-tab="settings" aria-selected="false">Settings</button>
         <button type="button" class="tab" role="tab" data-tab="messages" aria-selected="false">Messages</button>
       </nav>
@@ -32,6 +33,16 @@
       </section>
         <pre id="status" role="status" aria-live="polite"></pre>
         <div id="background-status" role="status"></div>
+      </div>
+      <div class="tab-panel" id="panel-search" role="tabpanel" hidden>
+      <section>
+        <div class="section-heading"><div><h2>Search</h2><p>Finds files and folders on your servers by name, also those that are not on this device.</p></div></div>
+        <form id="search-form" class="path-picker" role="search">
+          <input id="search-term" type="search" aria-label="Name of a file or folder" placeholder="Part of a file or folder name" pattern=".*\S.*" required>
+          <button id="search-submit" type="submit">Search</button>
+        </form>
+        <div id="search-results"></div>
+      </section>
       </div>
       <div class="tab-panel" id="panel-settings" role="tabpanel" hidden>
       <section>
