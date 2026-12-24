@@ -16,7 +16,7 @@ GoFileServer Sync lets users access and maintain selected files across their GoF
 
 ## Positioning
 
-The client uses GoFileServer's existing WebDAV interface. It needs no new server API. Its sync behavior preserves both versions when changes conflict and reports the conflict instead of silently overwriting data.
+Sync uses GoFileServer's existing WebDAV interface and needs no other server API. Only file search uses another one, Nextcloud's search API, and it is optional. Sync preserves both versions when changes conflict and reports the conflict instead of silently overwriting data.
 
 ## Operating Context
 
@@ -29,7 +29,7 @@ Users configure multiple server accounts and map remote folders to local folders
 - Conflicting edits preserve the local copy and leave the remote version on the server until the user resolves the conflict.
 - The current desktop app targets Windows, macOS, and Linux. Future Android and iOS apps are a product direction; do not treat them as currently supported.
 - Android and iOS should be considered when shaping shared sync behavior and data contracts, while allowing each platform to use its appropriate interface and filesystem access.
-- Use only existing WebDAV endpoints. Do not require gRPC or new server APIs. WebDAV listings must walk one directory at a time because the server rejects `Depth: infinity`.
+- Sync uses only existing WebDAV endpoints. File search uses Nextcloud's search API and stays optional. Do not require gRPC or other server APIs. WebDAV listings must walk one directory at a time because the server rejects `Depth: infinity`.
 - Support HTTP and HTTPS, validate TLS for HTTPS, and warn that HTTP exposes credentials and file contents. Prefer the operating system credential vault; when unavailable, store passwords in owner-only plaintext files under the user config directory.
 - Keep accounts and mapping registry in shared app-data SQLite. Store each mapping's baselines, exclusions, conflicts, and pending state in its own SQLite file. Reject overlapping local mappings and destinations inside app data.
 - The CLI and desktop app share the same engine, registry, per-mapping databases, and credential references. The CLI must not accept passwords as command-line arguments.
@@ -48,6 +48,6 @@ The current app name is GoFileServer Sync. No additional brand assets or voice r
 ## Product Principles
 
 - Preserve user data when sync state is ambiguous.
-- Use the server's existing WebDAV contract; do not add server-specific APIs.
+- Use the server's existing WebDAV contract and, for search, Nextcloud's API; do not add server-specific APIs.
 - Keep credentials separate from sync metadata and require protected storage.
 - Reconcile observed state after missed events, restarts, and reconnects before replaying destructive work.
