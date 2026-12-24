@@ -8,7 +8,35 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 )
+
+// removing has the IDs of folders that are being removed or are gone: nothing starts a sync or a watcher
+// for them. An ID is never used again, so a removed one stays.
+var removing sync.Map
+
+// removeLockWait is how long a removal waits for a folder that is in use. A variable so tests can shorten it.
+var removeLockWait = 10 * time.Second
+
+// lockStopped waits for a stopped run to end and takes the locks of its folder.
+func lockStopped(id string) (func(), error) {
+	for deadline := time.Now().Add(removeLockWait); ; time.Sleep(20 * time.Millisecond) {
+		desktop.Lock()
+		running := desktop.running[id] != nil // it still writes its status after it released the locks
+		desktop.Unlock()
+		err := errSyncRunning
+		if !running {
+			var unlock func()
+			if unlock, err = tryLockMapping(id); err == nil {
+				return unlock, nil
+			}
+		}
+		if !errors.Is(err, errSyncRunning) && !errors.Is(err, errMappingBusy) || time.Now().After(deadline) {
+			return nil, err
+		}
+	}
+}
 
 // RemoveMapping forgets a sync folder. Remote files stay on the server, and the mapping
 // database stays on disk, as with account removal. trashLocal moves the local folder to the trash.
@@ -24,13 +52,24 @@ func (Service) RemoveMapping(id string, trashLocal bool) error {
 	if len(ms) != 1 {
 		return errors.New("sync folder not found")
 	}
+	if _, busy := removing.LoadOrStore(id, true); busy {
+		return errors.New("sync folder is already being removed")
+	}
+	removed := false
+	defer func() {
+		if !removed {
+			removing.Delete(id)
+			watchMappingByID(id)
+		}
+	}()
+	// In this order: a run that ends before it is stopped can still plan a retry.
 	stopRunning(id)
-	unlock, err := tryLockMapping(id)
+	stopWatch(id)
+	unlock, err := lockStopped(id)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	stopWatch(id)
 	db, err := openDB(ctx)
 	if err != nil {
 		return err
@@ -43,6 +82,7 @@ func (Service) RemoveMapping(id string, trashLocal bool) error {
 	if n, err := res.RowsAffected(); err == nil && n != 1 {
 		return errors.New("sync folder not found")
 	}
+	removed = true
 	desktop.Lock()
 	delete(desktop.status, id)
 	desktop.Unlock()
@@ -102,6 +142,9 @@ func (Service) TrashExcludedFolders(mappingID string, rels []string) error {
 	}
 	if len(ms) == 0 {
 		return errors.New("sync folder not found")
+	}
+	if err := ms[0].historyErr(); err != nil {
+		return err
 	}
 	global, err := (Service{}).GlobalExclusions()
 	if err != nil {

@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -33,17 +31,7 @@ func cpuPause(work time.Duration) {
 }
 
 func loadCPULevel() (string, error) {
-	ctx := context.Background()
-	db, err := openDB(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer db.Close()
-	var value string
-	err = db.QueryRowContext(ctx, "SELECT value FROM registry_state WHERE key='cpu_level'").Scan(&value)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "normal", nil
-	}
+	value, _, err := getSetting(context.Background(), "cpu_level")
 	if err != nil {
 		return "", err
 	}
@@ -57,13 +45,7 @@ func (Service) SetCPULevel(level string) error {
 	if _, ok := cpuLevels[level]; !ok {
 		return fmt.Errorf("unknown CPU level %q", level)
 	}
-	ctx := context.Background()
-	db, err := openDB(ctx)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	if _, err = db.ExecContext(ctx, "INSERT OR REPLACE INTO registry_state(key,value) VALUES('cpu_level',?)", level); err != nil {
+	if err := setSetting(context.Background(), "cpu_level", level); err != nil {
 		return err
 	}
 	desktop.Lock()

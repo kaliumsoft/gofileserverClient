@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net/url"
@@ -19,6 +18,8 @@ type syncJob struct {
 	cancel        context.CancelFunc
 	missingAction string
 	again         bool // a change or a choice came in while this job ran
+	quick         bool // only the local file watcher asked for this run
+	againQuick    bool // and only it asked for the run after this one
 }
 
 type QueueState struct {
@@ -40,30 +41,14 @@ type syncQueue struct {
 var desktop = syncQueue{parallel: true, running: make(map[string]*syncJob), status: make(map[string]SyncUpdate)}
 
 func loadParallel() (bool, error) {
-	ctx := context.Background()
-	db, err := openDB(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer db.Close()
-	var value string
-	err = db.QueryRowContext(ctx, "SELECT value FROM registry_state WHERE key='parallel'").Scan(&value)
-	if errors.Is(err, sql.ErrNoRows) {
-		return true, nil
-	}
-	return value == "true", err
+	value, ok, err := getSetting(context.Background(), "parallel")
+	return !ok || value == "true", err
 }
 
 func (Service) SetParallel(enabled bool) error {
 	desktop.Lock()
 	defer desktop.Unlock()
-	ctx := context.Background()
-	db, err := openDB(ctx)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	if _, err = db.ExecContext(ctx, "INSERT OR REPLACE INTO registry_state(key,value) VALUES('parallel',?)", fmt.Sprint(enabled)); err != nil {
+	if err := setSetting(context.Background(), "parallel", fmt.Sprint(enabled)); err != nil {
 		return err
 	}
 	desktop.parallel = enabled
@@ -84,19 +69,21 @@ func (Service) Queue() QueueState {
 	return state
 }
 
+// enqueue asks for a complete run.
 func (q *syncQueue) enqueue(ctx context.Context, id string) ([]SyncResult, error) {
-	return q.enqueueChoice(ctx, id, "")
+	return q.enqueueChoice(ctx, id, "", false)
 }
 
 func (Service) ResolveMissing(id, action string) error {
 	if id == "" || (action != "ignore" && action != "download" && action != "remove") {
 		return errors.New("invalid missing folder decision")
 	}
-	_, err := desktop.enqueueChoice(context.Background(), id, action)
+	_, err := desktop.enqueueChoice(context.Background(), id, action, false)
 	return err
 }
 
-func (q *syncQueue) enqueueChoice(ctx context.Context, id, action string) ([]SyncResult, error) {
+// enqueueChoice adds a run for one folder, or for all with "". A quick run is one for a local change only.
+func (q *syncQueue) enqueueChoice(ctx context.Context, id, action string, quick bool) ([]SyncResult, error) {
 	ms, err := readMappings(ctx, id)
 	if err != nil {
 		return nil, err
@@ -119,6 +106,14 @@ func (q *syncQueue) enqueueChoice(ctx context.Context, id, action string) ([]Syn
 	}
 	results := make([]SyncResult, 0, len(ms))
 	for _, m := range ms {
+		if _, gone := removing.Load(m.ID); gone {
+			continue
+		}
+		if m.Error != "" {
+			q.status[m.ID] = SyncUpdate{m.ID, "error", m.Error}
+			results = append(results, SyncResult{m.ID, m.Error})
+			continue
+		}
 		state := q.status[m.ID].State
 		if action != "" && (state != "missing" || m.Paused) {
 			return nil, errors.New("this folder is no longer awaiting a decision")
@@ -142,10 +137,14 @@ func (q *syncQueue) enqueueChoice(ctx context.Context, id, action string) ([]Syn
 		if err != nil {
 			return nil, err
 		}
+		// A request for a complete run always wins over one for a quick run.
 		if job := q.running[m.ID]; job != nil {
+			job.againQuick = quick && (!job.again || job.againQuick)
 			job.again = true
-		} else if !slices.ContainsFunc(q.waiting, func(j *syncJob) bool { return j.mapping.ID == m.ID }) {
-			q.waiting = append(q.waiting, &syncJob{mapping: m, account: a, server: strings.ToLower(u.Host), missingAction: action})
+		} else if i := slices.IndexFunc(q.waiting, func(j *syncJob) bool { return j.mapping.ID == m.ID }); i >= 0 {
+			q.waiting[i].quick = q.waiting[i].quick && quick
+		} else {
+			q.waiting = append(q.waiting, &syncJob{mapping: m, account: a, server: strings.ToLower(u.Host), missingAction: action, quick: quick})
 			q.status[m.ID] = SyncUpdate{m.ID, "waiting", "Waiting"}
 		}
 		results = append(results, SyncResult{m.ID, q.status[m.ID].Message})
@@ -205,7 +204,7 @@ func (q *syncQueue) run(ctx context.Context, job *syncJob) {
 		q.status[id] = SyncUpdate{id, "running", detail}
 		emitSyncUpdate(SyncUpdate{id, "progress", detail})
 	}
-	msg, err := syncMappingWithOptions(ctx, job.mapping, job.account, syncOptions{activity: activity, missingAction: job.missingAction})
+	msg, err := syncMappingWithOptions(ctx, job.mapping, job.account, syncOptions{activity: activity, missingAction: job.missingAction, quick: job.quick})
 	q.Lock()
 	state := "done"
 	if ctx.Err() != nil {
@@ -215,7 +214,12 @@ func (q *syncQueue) run(ctx context.Context, job *syncJob) {
 	} else if isConnectionLoss(err) {
 		// Retry from the saved baseline: finished files are not transferred again.
 		delay := scheduleRetry(id)
-		state, msg = "offline", fmt.Sprintf("Connection lost; retrying in %s", delay)
+		state, msg = "offline", fmt.Sprintf("Connection lost (%s); retrying in %s", shortCause(err), delay)
+	} else if errors.Is(err, errMappingBusy) {
+		// A file saved now must not wait for the next change or the hourly check.
+		state, msg = "offline", fmt.Sprintf("Another GoFileServer Sync process is working on this folder; retrying in %s", scheduleRetry(id))
+	} else if cause := certError(err); cause != nil {
+		state, msg = "error", "the certificate of the server is not accepted: "+cause.Error()
 	} else if errors.Is(err, errMissingLocal) {
 		state, msg = "missing", "Local files missing. Choose how to proceed."
 	} else if err != nil {
@@ -229,12 +233,13 @@ func (q *syncQueue) run(ctx context.Context, job *syncJob) {
 	q.status[id] = SyncUpdate{id, state, msg}
 	// Offline folders have their own retry, and missing ones wait for an answer.
 	if job.again && state != "offline" && state != "missing" {
-		q.waiting = append(q.waiting, &syncJob{mapping: job.mapping, account: job.account, server: job.server})
+		q.waiting = append(q.waiting, &syncJob{mapping: job.mapping, account: job.account, server: job.server, quick: job.againQuick})
 		q.status[id] = SyncUpdate{id, "waiting", "Waiting"}
 	}
 	q.dispatch()
 	q.Unlock()
-	if state == "stopped" {
+	// "done" too: a folder with unreadable history has no watcher until it works again.
+	if state == "stopped" || state == "done" {
 		watchMappingByID(id)
 	}
 }

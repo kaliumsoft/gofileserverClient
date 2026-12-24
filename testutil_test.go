@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -33,4 +34,9 @@ func isolateConfig(t *testing.T) {
 			t.Setenv(key, dir)
 		}
 	}
+}
+
+// addAccount saves a new account without an alias.
+func addAccount(ctx context.Context, server, username, password string) error {
+	return saveAccount(ctx, "", server, username, password, nil)
 }

@@ -112,6 +112,8 @@ main { width: min(880px, 100%); margin: 0 auto; padding: 28px 24px 40px; }
 
 .remove-choice { display: grid; gap: 8px; border: 0; padding: 0; margin: 12px 0; }
 .remove-choice label { display: flex; gap: 8px; align-items: center; }
+.remove-choice input { width: 16px; height: 16px; flex: none; }
+.remove-choice p { margin: -4px 0 0; padding-left: 21px; font-size: 13px; }
 
 /* Header: one line, theme switch on the right. */
 header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 20px; border-bottom: 1px solid var(--hairline); }
@@ -189,8 +191,9 @@ form > button { align-self: end; }
 #background-status { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; margin-top: 10px; }
 .debug-stats { position: fixed; left: 8px; bottom: 6px; z-index: 30; font: 11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--muted); pointer-events: none; }
 .settings-status { min-height: 1.6em; margin: 0 0 12px; color: var(--primary); font-size: 13px; }
-#status { min-height: 0; margin: 12px 0 0; color: var(--primary); font: 13px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+#status { max-height: 6.4em; overflow: auto; margin: 0 0 8px; color: var(--primary); font: 13px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 #status:empty { display: none; }
+#status.status-error { color: var(--danger); }
 #mapping-list { margin-top: 14px; }
 #mapping-list, #settings-mapping-list { width: 100%; }
 #mapping-list .mapping, #settings-mapping-list .mapping { width: 100%; min-height: 96px; padding: 16px 18px; align-items: stretch; }
@@ -251,13 +254,15 @@ dialog button { margin-top: 4px; }
   form { grid-template-columns: 1fr; }
   label:first-child { grid-column: auto; }
   .mapping { grid-template-columns: 1fr; }
+  .tabs .tab { padding: 0 10px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
 
-.tabs { display: flex; gap: 4px; margin: 0 0 8px; border-bottom: 1px solid var(--hairline); position: sticky; top: 0; z-index: 10; background: var(--bg); padding-top: 6px; }
+.top-bar { position: sticky; top: 0; z-index: 10; background: var(--bg); }
+.tabs { display: flex; gap: 4px; margin: 0 0 8px; border-bottom: 1px solid var(--hairline); padding-top: 6px; }
 .tab { height: 42px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-weight: 600; }
 .tab:hover:not(:disabled) { background: var(--primary-soft); border-color: transparent; border-bottom-color: transparent; }
 .tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--primary); }

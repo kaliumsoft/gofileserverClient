@@ -93,11 +93,12 @@ func watchMappingByID(id string) {
 }
 
 func startMappingWatch(ctx context.Context, m Mapping) {
-	if m.Paused {
+	if m.Paused || m.Error != "" {
 		return
 	}
 	background.Lock()
-	if background.watching[m.ID].cancel != nil {
+	// Checked under the lock: a removal marks the folder first and stops the watch after.
+	if _, gone := removing.Load(m.ID); gone || background.watching[m.ID].cancel != nil {
 		background.Unlock()
 		return
 	}
@@ -142,7 +143,8 @@ func startMappingWatch(ctx context.Context, m Mapping) {
 			if len(events) == 0 {
 				continue
 			}
-			if _, err := desktop.enqueue(ctx, m.ID); err != nil && ctx.Err() == nil {
+			// Quick: a local change needs no new list of unchanged server folders.
+			if _, err := desktop.enqueueChoice(ctx, m.ID, "", true); err != nil && ctx.Err() == nil {
 				emitSyncUpdate(SyncUpdate{m.ID, "error", err.Error()})
 			}
 		}

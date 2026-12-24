@@ -3,12 +3,15 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/sha1"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"maps"
 	"net/http"
@@ -72,6 +75,8 @@ type davProp struct {
 	Resource struct {
 		Collection *struct{} `xml:"collection"`
 	} `xml:"resourcetype"`
+	Length    string   `xml:"getcontentlength"`
+	Checksums []string `xml:"checksums>checksum"`
 }
 
 // remoteFile is one file or folder in a listing. Rel is relative to the sync folder; its own root has "".
@@ -80,10 +85,20 @@ type remoteFile struct {
 	Rel  string
 	ETag string
 	Dir  bool
+	// Size and Checksum are what the server says about a file: -1 and "" when it says nothing.
+	Size     int64
+	Checksum string
+}
+
+// davTransport keeps a connection for each listing or download worker: the default keeps 2, so most requests opened a new one.
+func davTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConnsPerHost = listWorkers
+	return t
 }
 
 var davClient = &http.Client{
-	Transport:     countingTransport{http.DefaultTransport},
+	Transport:     countingTransport{davTransport()},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
@@ -98,6 +113,7 @@ type syncOptions struct {
 	activity      func(string)
 	missingAction string
 	finished      *int // counts finished transfers, so a retry can tell a slow link from a dead one
+	quick         bool // only local files changed: unchanged server folders are not listed again
 }
 
 func (o syncOptions) logf(format string, args ...any) {
@@ -234,12 +250,13 @@ func syncAllWithOptions(ctx context.Context, options syncOptions) ([]SyncResult,
 	}
 	var batches [][]int
 	if parallel {
-		byAccount := map[string]int{}
+		byServer := map[string]int{}
 		for i, m := range ms {
-			b, ok := byAccount[m.AccountID]
+			server := strings.ToLower(serverHost(m.Remote))
+			b, ok := byServer[server]
 			if !ok {
 				b = len(batches)
-				byAccount[m.AccountID] = b
+				byServer[server] = b
 				batches = append(batches, nil)
 			}
 			batches[b] = append(batches[b], i)
@@ -394,6 +411,9 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		return "Paused", nil
 	}
 	m = current[0]
+	if err := m.historyErr(); err != nil {
+		return "", err
+	}
 	decisions := pendingResolutions(m.ID)
 	global, errRules := (Service{}).GlobalExclusions()
 	if errRules != nil {
@@ -493,20 +513,21 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		return recordConflictAt(ctx, db, m.ID, rel, notSyncedPrefix+reasonFor(err), "", "")
 	}
 	// settled takes a path off the list of conflicts, together with a choice made for it.
+	// It and transferred also save after a pause: the file is already in place.
 	settled := func(rel string) error {
 		if _, ok := listed[rel]; !ok {
 			return nil
 		}
 		delete(listed, rel)
 		forgetResolution(m.ID, rel)
-		return clearConflict(ctx, db, m.ID, rel)
+		return clearConflict(context.WithoutCancel(ctx), db, m.ID, rel)
 	}
 	// transferred stores a finished transfer, so neither a retry nor the next run repeats it.
 	transferred := func(rel, etag string, st fileStat) error {
 		if options.finished != nil {
 			*options.finished++
 		}
-		if err := saveTransfer(ctx, db, m.ID, rel, etag, st); err != nil {
+		if err := saveTransfer(context.WithoutCancel(ctx), db, m.ID, rel, etag, st); err != nil {
 			return err
 		}
 		return settled(rel)
@@ -531,7 +552,40 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 			fmt.Fprintf(options.output, "\r%s · %s", m.RemoteLabel, text)
 		}
 	}
+	// A quick run takes a folder with an unchanged ETag from the list of an earlier run instead of asking the server.
+	var stored map[string]storedListing
+	if options.quick {
+		if stored, e = loadListings(ctx, db, m.ID); e != nil {
+			return "", e
+		}
+	}
+	found := map[string]storedListing{} // the lists to keep for the next quick run
+	fresh := map[string]bool{}          // for each folder seen: whether the server listed it in this run
 	queue := []remoteFile{{URL: root}}
+	// accept takes the entries of one folder, from the server or from an earlier run.
+	accept := func(entries []remoteFile) error {
+		for _, r := range entries {
+			if isTempName(r.Rel) {
+				continue
+			}
+			if excluded, descend := excludedPath(r.Rel, rules); excluded && !(r.Dir && descend) {
+				continue
+			}
+			if reason := badName(runtime.GOOS, r.Rel); reason != "" {
+				if err := problem(r.Rel, errors.New(reason)); err != nil {
+					return err
+				}
+				continue
+			}
+			if r.Dir {
+				remoteDirs[r.Rel] = true
+				queue = append(queue, r)
+			} else {
+				remote[r.Rel] = r
+			}
+		}
+		return nil
+	}
 
 	for len(queue) > 0 {
 		select {
@@ -539,12 +593,30 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 			return "", ctx.Err()
 		default:
 		}
-		batch := queue[:min(len(queue), listWorkers)]
-		queue = queue[len(batch):]
+		// Folders from an earlier run need no request, so they take no place in the batch.
+		var batch []remoteFile
+		for len(queue) > 0 && len(batch) < listWorkers && ctx.Err() == nil {
+			current := queue[0]
+			queue = queue[1:]
+			// The root is always listed: it has no ETag here.
+			if l, ok := stored[current.Rel]; ok && current.ETag != "" && l.etag == current.ETag {
+				if entries, ok := storedEntries(root, current.Rel, l.entries); ok {
+					found[current.Rel], fresh[current.Rel] = l, false
+					foldersListed++
+					listing()
+					if err := accept(entries); err != nil {
+						return "", err
+					}
+					continue
+				}
+			}
+			batch = append(batch, current)
+		}
 		listing()
 		results, errs := listBatch(ctx, client, a, pwd, root, batch)
 		foldersListed += len(batch)
 		for i, current := range batch {
+			fresh[current.Rel] = errs[i] == nil
 			if errs[i] != nil {
 				if current.Rel == "" {
 					return "", errs[i]
@@ -555,27 +627,24 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 				}
 				continue
 			}
-			for _, r := range results[i] {
-				if isTempName(r.Rel) {
-					continue
-				}
-				if excluded, descend := excludedPath(r.Rel, rules); excluded && !(r.Dir && descend) {
-					continue
-				}
-				if reason := badName(runtime.GOOS, r.Rel); reason != "" {
-					if err := problem(r.Rel, errors.New(reason)); err != nil {
-						return "", err
-					}
-					continue
-				}
-				if r.Dir {
-					remoteDirs[r.Rel] = true
-					queue = append(queue, r)
-				} else {
-					remote[r.Rel] = r
+			// current.ETag is the one from the list of the parent. The folder's own answer has a different one.
+			if current.ETag != "" {
+				if entries, ok := encodeEntries(current.Rel, results[i]); ok {
+					found[current.Rel] = storedListing{current.ETag, entries}
 				}
 			}
+			if err := accept(results[i]); err != nil {
+				return "", err
+			}
 		}
+	}
+	if !options.quick {
+		if stored, e = loadListings(ctx, db, m.ID); e != nil {
+			return "", e
+		}
+	}
+	if err := saveListings(ctx, db, m.ID, stored, found); err != nil {
+		return "", err
 	}
 	if _, err := db.ExecContext(ctx, "INSERT OR REPLACE INTO state(key,value) VALUES('listed_files',?)", len(remote)); err != nil {
 		return "", err
@@ -645,6 +714,16 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		}
 		return owner(rel)
 	}
+	// listedNow reports whether a path that is not in the lists is really gone: the nearest folder above it that this run saw
+	// was listed by the server just now. A list from an earlier run may be old, so it never takes a local file or folder away.
+	listedNow := func(rel string) bool {
+		for dir := path.Dir(serverName(rel)); dir != "."; dir = path.Dir(dir) {
+			if now, seen := fresh[dir]; seen {
+				return now
+			}
+		}
+		return true // the root
+	}
 	// A name without a place on this disk loses its history, or it would look deleted here once the other one is gone.
 	noPlace := func(rel string) error {
 		if err := forgetHistory(ctx, m.ID, []string{rel}); err != nil {
@@ -693,7 +772,8 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 	}
 	checked := 0
 	var deletions []string
-	// syncRemoteFile handles one file that the server has.
+	var downloads []pendingDownload
+	// syncRemoteFile handles one file that the server has. A plain download is only listed, for downloadAll.
 	syncRemoteFile := func(rel string, r remoteFile) error {
 		p := filepath.Join(local, filepath.FromSlash(rel))
 		if !within(local, p) || hasSymlinkComponent(local, rel) {
@@ -759,11 +839,24 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 					return nil
 				}
 				// Without history, or after a lost reply, both sides can hold the same bytes. Compare before asking.
-				digest := sha256.New()
-				if _, err := fetchRemote(ctx, client, a, pwd, r.URL, r.ETag, digest, options.transfer("Comparing", rel, checked, len(remote), -1)); err != nil {
+				equal, known, err := listedMatch(ctx, p, stats[rel], r)
+				if err != nil {
 					return err
 				}
-				if hash == hex.EncodeToString(digest.Sum(nil)) {
+				if now, err := snapOf(p); err != nil {
+					return err
+				} else if now != before {
+					return errLocalChanged
+				}
+				// "Equal" sets a new baseline, so a list from an earlier run is not enough for it: the server has to confirm.
+				if !known || (equal && !listedNow(rel)) {
+					digest := sha256.New()
+					if _, err := fetchRemote(ctx, client, a, pwd, r.URL, r.ETag, digest, options.transfer("Comparing", rel, checked, len(remote), -1)); err != nil {
+						return err
+					}
+					equal = hash == hex.EncodeToString(digest.Sum(nil))
+				}
+				if equal {
 					if err := saveBaseline(ctx, db, m.ID, rel, r.ETag, hash); err != nil {
 						return err
 					}
@@ -788,16 +881,8 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 				return settled(rel)
 			}
 		}
-		options.logf("download %s", rel)
-		received, err := download(ctx, client, a, pwd, r.URL, p, r.ETag, &before, options.transfer("Downloading", rel, checked, len(remote), -1))
-		if errors.Is(err, errLocalChanged) {
-			return recordConflict(rel, "local file changed while the remote version downloaded; both kept")
-		}
-		if err != nil {
-			return err
-		}
-		downloaded++
-		return transferred(rel, r.ETag, received)
+		downloads = append(downloads, pendingDownload{rel, p, r, before})
+		return nil
 	}
 	for _, rel := range files {
 		if ctx.Err() != nil {
@@ -813,6 +898,119 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		if err := problem(rel, syncRemoteFile(rel, remote[rel])); err != nil {
 			return "", err
 		}
+	}
+	// The downloads have one status line. It belongs to the oldest one running; status guards it, running and the output.
+	var status sync.Mutex
+	var running []int // numbers of the running downloads, oldest first
+	started := 0
+	// downloadAll works off a list, a few files at once. Only download() runs on other goroutines.
+	// It returns the first error that ends the run, and never before every download has ended.
+	downloadAll := func(list []pendingDownload, workers int) error {
+		workCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		type result struct {
+			pendingDownload
+			number   int
+			received fileStat
+			err      error
+		}
+		results := make(chan result)
+		var stop error
+		stopRun := func(err error) {
+			if err != nil && stop == nil {
+				stop = err
+				cancel()
+			}
+		}
+		active := 0
+		// Held except while waiting, so what is logged here does not mix with the progress.
+		status.Lock()
+		defer status.Unlock()
+		for {
+			for active < workers && len(list) > 0 && stop == nil && ctx.Err() == nil {
+				d := list[0]
+				list = list[1:]
+				started++
+				// Looked at again: a folder above may have become a link while the file waited.
+				if hasSymlinkComponent(local, d.rel) {
+					stopRun(problem(d.rel, errSpecialFile))
+					continue
+				}
+				number := started
+				running = append(running, number)
+				// transfer announces the file at once, which only the oldest may do.
+				shown, announcing := options, true
+				if options.activity != nil {
+					shown.activity = func(text string) {
+						if !announcing || running[0] == number {
+							options.activity(text)
+						}
+					}
+				}
+				report := shown.transfer("Downloading", d.rel, number, len(downloads), -1)
+				announcing = false
+				var progress func(int64, int64, bool)
+				if report != nil {
+					progress = func(current, total int64, done bool) {
+						if done {
+							status.Lock()
+						} else if !status.TryLock() {
+							return // the status line can miss a step, the transfer must not wait for it
+						}
+						defer status.Unlock()
+						// The CLI also gets the last line of the others.
+						if running[0] == number || (done && options.output != nil) {
+							report(current, total, done)
+						}
+					}
+				}
+				options.logf("download %s", d.rel)
+				active++
+				go func() {
+					received, err := download(workCtx, client, a, pwd, d.r.URL, d.path, d.r.ETag, &d.before, progress)
+					results <- result{d, number, received, err}
+				}()
+			}
+			if active == 0 {
+				break
+			}
+			status.Unlock()
+			done := <-results
+			status.Lock()
+			active--
+			running = slices.DeleteFunc(running, func(n int) bool { return n == done.number })
+			err := done.err
+			// After a stop or a pause, an error only says that the download was cut off. The next run takes the file up again.
+			if err != nil && (stop != nil || ctx.Err() != nil) {
+				continue
+			}
+			switch {
+			case errors.Is(err, errLocalChanged):
+				err = recordConflict(done.rel, "local file changed while the remote version downloaded; both kept")
+			case err == nil:
+				downloaded++
+				err = transferred(done.rel, done.r.ETag, done.received)
+			}
+			stopRun(problem(done.rel, err))
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return stop
+	}
+	var small, large []pendingDownload
+	for _, d := range downloads {
+		if d.r.Size >= 0 && d.r.Size <= smallDownload {
+			small = append(small, d)
+		} else {
+			large = append(large, d)
+		}
+	}
+	if err := downloadAll(small, downloadWorkers); err != nil {
+		return "", err
+	}
+	if err := downloadAll(large, 1); err != nil {
+		return "", err
 	}
 	// Content of the files that are gone here and will be deleted on the server.
 	goneHere := map[string]bool{}
@@ -878,6 +1076,13 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if !listedNow(rel) {
+			// Leave the file and what the list says about it: the next complete run decides.
+			if _, ok := listed[rel]; ok {
+				held[rel] = true
+			}
+			return nil
 		}
 		if err := trashItem(p); err != nil {
 			return recordConflict(rel, "remote file was deleted; local file could not be moved to trash: "+err.Error())
@@ -1168,7 +1373,7 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 	}
 	for _, rel := range slices.Backward(goneRemotely) {
 		// Remove fails while something is left inside, and then the folder stays. An upload may have made it again.
-		if remoteDirs[rel] || os.Remove(filepath.Join(local, filepath.FromSlash(rel))) != nil {
+		if remoteDirs[rel] || !listedNow(rel) || os.Remove(filepath.Join(local, filepath.FromSlash(rel))) != nil {
 			continue
 		}
 		options.logf("delete local folder %s", rel)
@@ -1230,7 +1435,7 @@ func stopsSync(err error) bool {
 	if errors.As(err, &status) && (status.code == http.StatusUnauthorized || status.code == http.StatusTooManyRequests) {
 		return true
 	}
-	return isConnectionLoss(err) || diskFull(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	return isConnectionLoss(err) || certError(err) != nil || diskFull(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // reasonFor names the cause without the path or URL, which the list shows anyway.
@@ -1348,6 +1553,20 @@ func (Service) RemoteFolders(accountID, relative string) ([]string, error) {
 // listWorkers bounds concurrent depth-one PROPFIND requests during a recursive listing.
 const listWorkers = 4
 
+// downloadWorkers files of at most smallDownload bytes download at once, larger ones and those of unknown size one by one.
+// Small files mostly wait for answers, large ones for bandwidth, and a weak connection that drops would lose four
+// half-finished large files at once, so that no run would get further.
+const downloadWorkers = 4
+
+var smallDownload int64 = 8 << 20 // a variable so tests can use small files
+
+// pendingDownload is a file that the run has decided to download to path, over what before describes.
+type pendingDownload struct {
+	rel, path string
+	r         remoteFile
+	before    fileSnap
+}
+
 // requestTimeout stops one stalled directory listing, or another request without a file, from blocking the whole run.
 const requestTimeout = 3 * time.Minute
 
@@ -1404,7 +1623,11 @@ func listFolder(ctx context.Context, c *http.Client, a Account, pwd []byte, root
 		if err != nil {
 			return nil, "", err
 		}
-		entries = append(entries, remoteFile{item.String(), rel, prop.ETag, isDir})
+		size, err := strconv.ParseInt(strings.TrimSpace(prop.Length), 10, 64)
+		if err != nil || size < 0 {
+			size = -1
+		}
+		entries = append(entries, remoteFile{item.String(), rel, prop.ETag, isDir, size, strings.Join(prop.Checksums, " ")})
 	}
 	if !sawSelf {
 		return nil, "", fmt.Errorf("incomplete listing of %s: server did not describe the folder itself", target)
@@ -1413,7 +1636,8 @@ func listFolder(ctx context.Context, c *http.Client, a Account, pwd []byte, root
 }
 
 func propfind(ctx context.Context, c *http.Client, a Account, pwd []byte, target, depth string) ([]davResponse, error) {
-	body := `<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><d:resourcetype/></d:prop></d:propfind>`
+	body := `<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop>` +
+		`<d:getetag/><d:resourcetype/><d:getcontentlength/><oc:checksums/></d:prop></d:propfind>`
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	req, e := http.NewRequestWithContext(ctx, "PROPFIND", target, strings.NewReader(body))
@@ -1549,6 +1773,9 @@ func snapOf(p string) (fileSnap, error) {
 	return fileSnap{true, info.Size(), info.ModTime().UnixNano()}, nil
 }
 
+// renameMu lets one download at a time check and replace its file: a disk may take two names for one file that foldName keeps apart.
+var renameMu sync.Mutex
+
 // download fetches into a temp file and renames it over local. When before is set, the rename
 // happens only if local still matches it; otherwise the temp file is dropped and errLocalChanged
 // returned, leaving both versions intact (local on disk, remote on the server).
@@ -1590,6 +1817,8 @@ func download(ctx context.Context, c *http.Client, a Account, pwd []byte, remote
 	if e != nil {
 		return fileStat{}, e
 	}
+	renameMu.Lock()
+	defer renameMu.Unlock()
 	if before != nil {
 		now, err := snapOf(local)
 		if err != nil {
@@ -1816,13 +2045,14 @@ func cachedHash(ctx context.Context, db *sql.DB, stats map[string]fileStat, id, 
 	return h, err
 }
 
-func fileHash(ctx context.Context, p string) (string, error) {
+func fileHash(ctx context.Context, p string) (string, error) { return fileSum(ctx, p, sha256.New()) }
+
+func fileSum(ctx context.Context, p string, h hash.Hash) (string, error) {
 	f, e := os.Open(p)
 	if e != nil {
 		return "", e
 	}
 	defer f.Close()
-	h := sha256.New()
 	buf := make([]byte, 64*1024)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -1840,6 +2070,110 @@ func fileHash(ctx context.Context, p string) (string, error) {
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// listedMatch compares the local file with what the listing says about the server file, without a download.
+// local is the hash of the file and the size it had then. known is false when the listing cannot answer.
+func listedMatch(ctx context.Context, p string, local fileStat, r remoteFile) (equal, known bool, err error) {
+	if r.Size >= 0 && r.Size != local.size {
+		return false, true, nil
+	}
+	if sum := listedSum(r.Checksum, "SHA256", sha256.Size); sum != "" {
+		return sum == local.hash, true, nil
+	}
+	if sum := listedSum(r.Checksum, "SHA1", sha1.Size); sum != "" {
+		own, err := fileSum(ctx, p, sha1.New())
+		return own == sum, true, err
+	}
+	return false, false, nil // MD5 and ADLER32 are too weak to decide that two files are equal
+}
+
+// listedSum returns the checksum called name in a text like "SHA1:ab… MD5:cd…", or "" without a well-formed one.
+func listedSum(text, name string, size int) string {
+	for _, field := range strings.Fields(text) {
+		kind, value, _ := strings.Cut(field, ":")
+		if sum, err := hex.DecodeString(value); err == nil && len(sum) == size && strings.EqualFold(kind, name) {
+			return strings.ToLower(value)
+		}
+	}
+	return ""
+}
+
+// storedListing is the content of one server folder as an earlier run listed it, with the ETag its parent's list showed then.
+type storedListing struct{ etag, entries string }
+
+// listedEntry is one entry of a storedListing. The URL follows from the name.
+type listedEntry struct {
+	Name     string `json:"n"`
+	ETag     string `json:"e,omitempty"`
+	Dir      bool   `json:"d,omitempty"`
+	Size     int64  `json:"s"`
+	Checksum string `json:"c,omitempty"`
+}
+
+// encodeEntries packs the list of the folder rel. ok is false for a list that would not come back unchanged.
+func encodeEntries(rel string, entries []remoteFile) (string, bool) {
+	list := make([]listedEntry, len(entries))
+	for i, r := range entries {
+		// JSON would change a name that is not UTF-8.
+		if path.Dir(r.Rel) != rel || !utf8.ValidString(r.Rel) {
+			return "", false
+		}
+		list[i] = listedEntry{path.Base(r.Rel), r.ETag, r.Dir, r.Size, r.Checksum}
+	}
+	// The same folder has to give the same text in any order, or each run would store it again.
+	slices.SortFunc(list, func(a, b listedEntry) int { return strings.Compare(a.Name, b.Name) })
+	data, err := json.Marshal(list)
+	return string(data), err == nil
+}
+
+// storedEntries rebuilds what listFolder returned for the folder rel. ok is false when the text cannot be used.
+func storedEntries(root, rel, text string) ([]remoteFile, bool) {
+	var list []listedEntry
+	if json.Unmarshal([]byte(text), &list) != nil {
+		return nil, false
+	}
+	out := make([]remoteFile, len(list))
+	for i, l := range list {
+		name := rel + "/" + l.Name
+		target, err := childURL(root, name)
+		if err != nil {
+			return nil, false
+		}
+		if l.Dir {
+			target += "/"
+		}
+		out[i] = remoteFile{target, name, l.ETag, l.Dir, l.Size, l.Checksum}
+	}
+	return out, true
+}
+
+func loadListings(ctx context.Context, db *sql.DB, id string) (map[string]storedListing, error) {
+	rows, err := queryRows(ctx, db, "SELECT path,etag,entries FROM listings WHERE mapping_id=?", id)
+	out := make(map[string]storedListing, len(rows))
+	for _, r := range rows {
+		out[r[0].(string)] = storedListing{r[1].(string), r[2].(string)}
+	}
+	return out, err
+}
+
+// saveListings replaces the stored folder lists with found, and writes only what differs.
+func saveListings(ctx context.Context, db *sql.DB, id string, stored, found map[string]storedListing) error {
+	var changes []statement
+	for rel, l := range found {
+		if stored[rel] != l {
+			changes = append(changes, statement{SQL: "INSERT OR REPLACE INTO listings(mapping_id,path,etag,entries) VALUES(?,?,?,?)", Args: []any{id, rel, l.etag, l.entries}})
+		}
+	}
+	for rel := range stored {
+		if _, ok := found[rel]; !ok {
+			changes = append(changes, statement{SQL: "DELETE FROM listings WHERE mapping_id=? AND path=?", Args: []any{id, rel}})
+		}
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	return transaction(ctx, db, changes)
 }
 func childURL(root, rel string) (string, error) {
 	u, e := url.Parse(root)

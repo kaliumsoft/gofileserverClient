@@ -37,6 +37,9 @@ type davNode struct {
 	data  string
 	etag  string
 	mtime time.Time
+	sum   string // the checksums the server lists, like "SHA1:… MD5:…"
+	// noSize leaves the size out of the listing, as some servers do.
+	noSize bool
 }
 
 // set stores n at p, with the folders above it, or removes p and everything below it when n is nil.
@@ -130,8 +133,16 @@ func davEntry(p string, n *davNode) string {
 	}
 	var href strings.Builder
 	xml.EscapeText(&href, []byte((&url.URL{Path: p}).EscapedPath()))
+	sums := ""
+	if n.sum != "" {
+		sums = `<checksums xmlns="http://owncloud.org/ns"><checksum>` + n.sum + `</checksum></checksums>`
+	}
+	size := "<getcontentlength>" + strconv.Itoa(len(n.data)) + "</getcontentlength>"
+	if n.noSize {
+		size = ""
+	}
 	return "<response><href>" + href.String() + "</href><propstat><prop><getetag>" + n.etag + "</getetag><resourcetype>" + kind +
-		"</resourcetype></prop><status>HTTP/1.1 200 OK</status></propstat></response>"
+		"</resourcetype>" + size + sums + "</prop><status>HTTP/1.1 200 OK</status></propstat></response>"
 }
 
 func (f *fakeDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -250,6 +261,14 @@ func (r *rig) check(err error) {
 
 func (r *rig) sync() (string, error) {
 	return syncMappingWithOptions(context.Background(), r.m, r.a, syncOptions{})
+}
+
+// quickSync runs the sync that the local file watcher starts.
+func (r *rig) quickSync() string {
+	r.Helper()
+	msg, err := syncMappingWithOptions(context.Background(), r.m, r.a, syncOptions{quick: true})
+	r.check(err)
+	return msg
 }
 
 // mustSync runs one sync that has to finish, and returns its result.

@@ -4,11 +4,13 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -127,6 +129,7 @@ func takeConfigFlag(args []string) ([]string, string) {
 
 func main() {
 	args, dir := takeConfigFlag(os.Args[1:])
+	separate := dir != "" // --config starts its own instance on purpose
 	if dir == "" {
 		base, err := os.UserConfigDir()
 		if err != nil {
@@ -146,17 +149,21 @@ func main() {
 		}
 		return
 	}
+	// Two instances would sync the same folders. The lock is per app name, not per configuration.
+	if !separate && !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
 	if err := mygo.Protocol.Handle("gfsync", mygo.FileServer(web)); err != nil {
 		log.Fatal(err)
 	}
 	parallel, err := loadParallel()
 	if err != nil {
-		log.Fatal(err)
+		failStart(dir, err)
 	}
 	desktop.parallel = parallel
 	cpuLevel, err := loadCPULevel()
 	if err != nil {
-		log.Fatal(err)
+		failStart(dir, err)
 	}
 	desktop.cpuLevel = cpuLevel
 	cpuPercent.Store(int64(cpuLevels[cpuLevel]))
@@ -164,11 +171,30 @@ func main() {
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{Title: "GoFileServer Sync", Width: 900, Height: 720})
 		win.Page().LoadURL("gfsync://localhost/ui/")
+		mygo.App.OnSecondInstance(func([]string, string) {
+			win.Restore()
+			win.Show() // also focuses
+		})
 		startBackgroundSync()
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// failStart shows why the app cannot start and exits: started from an icon, nobody sees the log.
+// A dialog works only after App.Run.
+func failStart(dir string, err error) {
+	text := fmt.Sprintf("%s\n\n%v", filepath.Join(dir, "settings.db"), err)
+	log.Print("cannot read settings: ", text)
+	mygo.App.WhenReady(func() {
+		mygo.Dialog.Error("GoFileServer Sync cannot read its settings", text)
+		mygo.App.Exit(1)
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Print(err)
+	}
+	os.Exit(1)
 }
 
 func runCLI(args []string) error {
@@ -192,13 +218,30 @@ func runCLI(args []string) error {
 	}
 	var result any
 	var err error
+	var unlisted error // folders whose conflicts cannot be read
 	switch args[0] {
 	case "accounts":
 		result, err = accounts(ctx)
 	case "mappings":
 		result, err = mappings(ctx)
 	case "conflicts":
-		result, err = conflicts(ctx)
+		var ms []Mapping
+		var rows []Conflict
+		if ms, err = mappings(ctx); err == nil {
+			rows, err = conflicts(ctx)
+		}
+		for _, m := range ms {
+			reason := m.Error
+			// conflicts() gives a folder whose list cannot be read the path ".".
+			if i := slices.IndexFunc(rows, func(c Conflict) bool { return c.MappingID == m.ID && c.Path == "." }); i >= 0 {
+				reason = strings.TrimPrefix(rows[i].Reason, notSyncedPrefix)
+				rows = slices.Delete(rows, i, i+1)
+			}
+			if reason != "" {
+				unlisted = errors.Join(unlisted, fmt.Errorf("conflicts of %s (%s) are not listed: %s", m.RemoteLabel, m.ID, reason))
+			}
+		}
+		result = rows
 	case "sync":
 		options := syncOptions{output: os.Stderr}
 		for i := 1; i < len(args); i++ {
@@ -297,7 +340,7 @@ func runCLI(args []string) error {
 		if err := enc.Encode(result); err != nil {
 			return err
 		}
-		return failedErr(failed)
+		return errors.Join(failedErr(failed), unlisted)
 	}
 	switch rows := result.(type) {
 	case []Account:
@@ -321,6 +364,9 @@ func runCLI(args []string) error {
 				state = "paused"
 			}
 			fmt.Printf("%s  %s\n    %s\n    %s\n", row.ID, state, row.RemoteLabel, row.Local)
+			if row.Error != "" {
+				fmt.Printf("    %s\n", row.Error)
+			}
 		}
 	case []Conflict:
 		if len(rows) == 0 {
@@ -339,7 +385,7 @@ func runCLI(args []string) error {
 	default:
 		return fmt.Errorf("unsupported command result")
 	}
-	return failedErr(failed)
+	return errors.Join(failedErr(failed), unlisted)
 }
 
 // syncFailures counts sync folders that failed or left files out, so the CLI can exit non-zero.

@@ -109,7 +109,7 @@ Use `PROPFIND` to list each directory and read available metadata, including ETa
 
 Persist a local baseline for each tracked path: remote ETag and metadata, local fingerprint and metadata, selection state, and last successful action. Keep pending operations durable across application restarts. Watcher events trigger reconciliation; they are hints, not a complete record. Rescan paths after event bursts, application restart, watcher overflow, or reconnect.
 
-The server exposes ETags on DAV responses and updates ancestor ETags when content changes. It supports conditional writes. It does not support infinite-depth listing. No sync-token or sync-collection support was found; hourly checks must enumerate selected trees. Avoid assuming that a directory ETag alone identifies all changes until verified against mounted and externally modified storage behavior.
+The server exposes ETags on DAV responses and updates ancestor ETags when content changes. It supports conditional writes. It does not support infinite-depth listing. No sync-token or sync-collection support was found; hourly checks must enumerate selected trees. GoFileServer gives all folders above a change new ETags for changes made through the server, also through mounts and shares, so a run after a local change reuses the stored list of each folder whose ETag is unchanged, and never removes a local file or folder because of such a list. A file changed directly on the server's disk is seen only when its own folder is listed, so the runs at start, every hour and on request list everything.
 
 ## Reconciliation behavior
 
@@ -169,7 +169,7 @@ Acceptance: a user can configure multiple accounts and mappings, select exclusio
 ## Risks and open verification
 
 - Verify exact GoFileServer `DELETE` semantics and that ordinary DAV deletion moves files to server trash in all supported storage configurations.
-- Verify ETag and ancestor ETag behavior when mounts or external storage change, including S3-backed files.
+- Verify ETag and ancestor ETag behavior of S3-backed files changed outside the server (changes through the server, also via mounts, are verified).
 - Verify application-password revocation and whether the client should expose a revoke action.
 - Verify MyGo credential-vault availability and select a cross-platform OS-trash integration during implementation.
 - Define user resolution actions for persistent conflicts after v1 behavior is implemented.

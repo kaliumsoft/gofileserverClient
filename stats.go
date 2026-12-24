@@ -70,16 +70,16 @@ var prevStats struct {
 	ticks, down, up int64
 }
 
-// cpuTicks returns this process's user+system CPU time in clock ticks (Linux only; 0 elsewhere).
+// cpuTicks returns this process's user+system CPU time in clock ticks (Linux only; -1 elsewhere).
 func cpuTicks() int64 {
 	b, err := os.ReadFile("/proc/self/stat")
 	if err != nil {
-		return 0
+		return -1
 	}
 	s := string(b)
 	f := strings.Fields(s[strings.LastIndexByte(s, ')')+2:])
 	if len(f) < 13 {
-		return 0
+		return -1
 	}
 	u, _ := strconv.ParseInt(f[11], 10, 64)
 	k, _ := strconv.ParseInt(f[12], 10, 64)
@@ -99,6 +99,9 @@ func (Service) Stats() AppStats {
 		s.CPU = float64(ticks-prevStats.ticks) / 100 / sec * 100
 		s.DownKB = float64(down-prevStats.down) / 1024 / sec
 		s.UpKB = float64(up-prevStats.up) / 1024 / sec
+	}
+	if ticks < 0 {
+		s.CPU = -1 // unknown: the page hides it
 	}
 	prevStats.at, prevStats.ticks, prevStats.down, prevStats.up = now, ticks, down, up
 	return s

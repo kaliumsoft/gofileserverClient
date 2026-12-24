@@ -806,7 +806,7 @@ func TestDatesAndPermissions(t *testing.T) {
 // Both versions of an open conflict are known, so the server's file is not fetched again until one of them changes.
 func TestOpenConflictIsComparedOnce(t *testing.T) {
 	r := newRig(t)
-	r.dav.put("v.mov", "theirs")
+	r.dav.put("v.mov", "them") // as long as "mine", so only a download tells them apart
 	r.write("v.mov", "mine")
 	for range 3 {
 		r.mustSync()
