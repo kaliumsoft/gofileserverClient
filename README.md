@@ -1,8 +1,8 @@
 # GoFileServer Sync
 
-[Website](https://kaliumsoft.dev/gofileserverclient/) · [Downloads](https://github.com/mbartsch/gofileserverClient/releases/latest)
+[Website](https://kaliumsoft.dev/gofileserverclient/) · [Downloads](https://github.com/kaliumsoft/gofileserverClient/releases/latest)
 
-Desktop and CLI client for [GoFileServer](https://github.com/mbartsch/goFileServer),
+Desktop and CLI client for [GoFileServer](https://github.com/kaliumsoft/goFileServer),
 built in Go with [MyGo](https://github.com/egoist/mygo). The UI uses MyGo's
 system webview. Account passwords use MyGo's OS credential vault and never
 enter the SQLite database. When no OS credential vault is available, passwords
