@@ -49,17 +49,21 @@ func (Service) SyncFolder(id string) ([]SyncResult, error) {
 	return desktop.enqueue(context.Background(), id)
 }
 func (Service) AddMapping(accountID, remote, local string) error {
-	if err := addMapping(context.Background(), accountID, remote, local); err != nil {
+	id, err := saveMapping(context.Background(), "", accountID, remote, local)
+	if err != nil {
 		return err
 	}
-	watchAllMappings()
+	// Only the new folder: the others keep their state.
+	watchMappingByID(id)
+	syncMappingByID(id)
 	return nil
 }
 func (Service) EditMapping(id, accountID, remote, local string) error {
 	if id == "" {
 		return fmt.Errorf("mapping ID required")
 	}
-	return saveMapping(context.Background(), id, accountID, remote, local)
+	_, err := saveMapping(context.Background(), id, accountID, remote, local)
+	return err
 }
 func (Service) SetPaused(mappingID string, paused bool) error {
 	if err := setPaused(context.Background(), mappingID, paused); err != nil {
