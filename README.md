@@ -54,6 +54,10 @@ git tag -a v0.1.0 -m v0.1.0
 git push origin v0.1.0
 ```
 
+To add an account, enter the server URL and choose **Sign in with browser**, then
+approve in the browser. **Use an app password instead** asks for the user name and
+an app password, as the CLI does.
+
 An optional account alias shortens the displayed remote path to `Work:Documents`.
 Edit only the alias with the password blank. CLI account commands accept
 `--alias NAME` after the username.

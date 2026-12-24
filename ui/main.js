@@ -9,10 +9,69 @@ const call = (method, ...args) => mygo.call(`Service.${method}`, ...args);
 
 const accountForm = $("#account-form");
 let editing;
+// A new account asks for a user name and app password only on request. Hidden fields are disabled, so "required" ignores them.
+function showPasswordFields(show) {
+  for (const name of ["username", "password"]) {
+    const field = accountForm.elements[name];
+    field.disabled = !show;
+    field.closest("label").hidden = !show;
+  }
+  $("#account-submit").hidden = !show;
+  $("#use-password").hidden = show;
+  $("#account-signin").classList.toggle("secondary", show);
+}
+showPasswordFields(false);
+$("#use-password").onclick = () => {
+  showPasswordFields(true);
+  accountForm.elements.username.focus();
+};
+
+let signingIn = false;
+let signInCanceled = false;
+function showSigningIn(on) {
+  signingIn = on;
+  for (const button of [$("#account-signin"), $("#account-submit")]) {
+    button.disabled = on;
+    button.title = on ? "Waiting for the browser sign-in to finish" : "";
+  }
+  $("#signin-message").textContent = on ? "Waiting for you to approve in the browser…" : "";
+  $("#signin-cancel").hidden = !on;
+}
+async function cancelSignIn() {
+  if (!signingIn) return;
+  signInCanceled = true;
+  try { await call("SignInCancel"); }
+  catch (error) { showError(error); }
+}
+async function signIn() {
+  const { server, alias } = accountForm.elements;
+  if (signingIn || !server.reportValidity() || !alias.reportValidity()) return;
+  signInCanceled = false;
+  setStatus();
+  showSigningIn(true);
+  $("#signin-cancel").focus();
+  try {
+    await call("SignIn", editing?.id ?? "", server.value, alias.value);
+    showSigningIn(false);
+    editAccount();
+    setStatus("Account saved.");
+    await refresh();
+  } catch (error) {
+    showSigningIn(false);
+    if (signInCanceled) setStatus("Sign-in canceled.");
+    else showError(error);
+    $("#account-signin").focus();
+  }
+}
+$("#account-signin").onclick = signIn;
+$("#signin-cancel").onclick = cancelSignIn;
+
 function editAccount(account) {
+  cancelSignIn();
   editing = account;
   $("#account-details").open = Boolean(account);
   accountForm.reset();
+  showPasswordFields(Boolean(account));
   accountForm.elements.password.required = !account;
   accountForm.elements.password.placeholder = account ? "Leave blank to keep password" : "App password";
   $("#cancel-edit").hidden = !account;
@@ -490,6 +549,7 @@ async function refresh() {
 
 $("#account-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (accountForm.elements.username.disabled) return signIn(); // Enter in the short form
   const data = new FormData(event.currentTarget);
   const values = [data.get("server"), data.get("username"), data.get("password"), data.get("alias")];
   if (editing && (editing.server !== values[0] || editing.username !== values[1]) &&

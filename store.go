@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -462,10 +463,20 @@ func deleteCredential(id string) error {
 	return err
 }
 
+// serverURL parses the server address of an account.
+func serverURL(server string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(server))
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil, errors.New("server must use an absolute HTTP or HTTPS URL")
+	}
+	return u, nil
+}
+
 func saveAccount(ctx context.Context, id, server, username, password string, alias *string) error {
-	u, e := url.Parse(strings.TrimSpace(server))
-	if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return errors.New("server must use an absolute HTTP or HTTPS URL")
+	password = strings.TrimSpace(password) // a copied app password often carries a space or line break
+	u, e := serverURL(server)
+	if e != nil {
+		return e
 	}
 	if strings.TrimSpace(username) == "" || (password == "" && id == "") {
 		return errors.New("username and app password are required")
@@ -508,6 +519,10 @@ func saveAccount(ctx context.Context, id, server, username, password string, ali
 	defer cancel()
 	rows, e := propfind(check, davClient, a, []byte(password), root+"/", "0")
 	if e != nil {
+		var status *statusErr
+		if errors.As(e, &status) && status.code == http.StatusUnauthorized {
+			return fmt.Errorf("account verification failed: the server refused the user name or app password; the app password must belong to that user name: %w", e)
+		}
 		return fmt.Errorf("account verification failed: %w", e)
 	}
 	if len(rows) == 0 || rows[0].Href == "" {
@@ -586,7 +601,7 @@ func changeAccount(ctx context.Context, id string, next *Account, password strin
 		// Only syncs on this account's server block the change.
 		lock := serverLock(old.Server)
 		if !lock.TryLock() {
-			return errors.New("sync or account change in progress, retry when finished")
+			return errSyncRunning
 		}
 		defer lock.Unlock()
 		if next != nil && preserveAlias {
