@@ -259,6 +259,7 @@ form > button { align-self: end; }
 .conflict-help dt { font-weight: 650; overflow-wrap: anywhere; }
 .conflict-help dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
 .conflict-help dd.has-error { color: var(--danger); }
+.license-text { max-height: 240px; overflow: auto; margin: 0; padding: var(--s3); border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); color: var(--muted); font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; }
 .conflict-list { display: grid; gap: var(--s3); margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
 .conflict-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); padding: var(--s4); border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); }
 .conflict-group h3 { margin: 0; font-size: 14px; }

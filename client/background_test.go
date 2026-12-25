@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo"
 )
 
 // watch starts the folder watcher as the desktop app does.
@@ -37,6 +40,60 @@ func TestBigFolderIsWatched(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("the edit did not start a sync")
+}
+
+// The watcher reads the whole folder before it is ready, which takes minutes for a big one. Syncs must not wait for it.
+func TestSyncDoesNotWaitForTheWatcher(t *testing.T) {
+	r := newRig(t)
+	r.dav.put("a.txt", "a")
+	r.dav.put("sub/c.txt", "c")
+	r.sync()
+	ready := make(chan struct{})
+	old := watchFiles
+	watchFiles = func(ctx context.Context, path string, options mygo.FileWatchOptions) (*mygo.FileWatcher, error) {
+		options.Ignore("a.txt", false)
+		<-ready
+		return old(ctx, path, options)
+	}
+	// Watchers run only with a background context.
+	ctx, cancel := context.WithCancel(context.Background())
+	background := func(ctx context.Context) {
+		desktop.background.Lock()
+		desktop.background.ctx = ctx
+		desktop.background.Unlock()
+	}
+	background(ctx)
+	started := make(chan struct{})
+	r.Cleanup(func() {
+		cancel()
+		stopWatch(r.m.ID)
+		<-started
+		r.waitIdle()
+		background(nil)
+		watchFiles = old
+	})
+	go func() { defer close(started); reconcileAll(ctx) }()
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for range 500 {
+			if ok() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Errorf("%s: %+v", what, (Service{}).Queue().Jobs[r.m.ID])
+	}
+	until("no sync before the watcher was ready", func() bool { return (Service{}).Queue().Jobs[r.m.ID].State == "done" })
+	if text := (Service{}).Queue().Watchers[r.m.ID]; !strings.HasSuffix(text, "· 1 of about 3 files and folders") {
+		t.Errorf("watcher progress %q", text)
+	}
+	// Changed after the sync looked and before the watcher did: the watcher reports no event for it.
+	r.write("b.txt", "b")
+	close(ready)
+	until("the change before the watcher was ready is lost", func() bool { return r.dav.read("b.txt") == "b" })
+	if text := (Service{}).Queue().Watchers[r.m.ID]; text != "" {
+		t.Errorf("a ready watcher still shows %q", text)
+	}
 }
 
 // A download that breaks off removes its temporary file. That must not count as a change, or the next try comes at once.

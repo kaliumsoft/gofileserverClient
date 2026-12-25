@@ -437,9 +437,15 @@ async function refresh() {
     // Both lists use the same word for the same state.
     const [state, tone] = broken ? ["Error", "error"] : mapping.paused ? ["Paused"] : position >= 0 ? ["Waiting"] : busy ? ["Syncing"]
       : job?.state === "error" ? ["Error", "error"] : job?.state === "missing" ? ["Needs your decision", "warn"]
-      : job?.state === "offline" ? ["Retrying", "warn"] : [""];
+      : job?.state === "offline" ? ["Retrying", "warn"] : job?.state === "checking" ? ["Checking"] : [""];
     // Settings groups the rows by account, so a waiting one needs its place in the queue.
     details.append(remote, localLine, ...(activity || state === "Error" || position >= 0 ? [progress] : []));
+    if (activity && queue.watchers[mapping.id]) {
+      const watcher = el("span", "hint", queue.watchers[mapping.id]);
+      watcher.id = "watcher-" + mapping.id;
+      watcher.title = "Syncs run meanwhile. Until this ends, new local changes wait for the next sync.";
+      progress.before(watcher);
+    }
     if (activity && undecided.some((c) => c.mappingId === mapping.id)) {
       const open = el("button", "text-button", "Open Conflicts to choose what to keep.");
       open.type = "button";
@@ -1097,6 +1103,12 @@ mygo.on("sync:update", update => {
     if (progress) renderProgress(progress, update.message);
     return;
   }
+  if (update.state === "watching") {
+    const line = document.getElementById("watcher-" + update.mappingId);
+    if (line) line.textContent = update.message;
+    else refresh().catch(showError);
+    return;
+  }
   if (update.state !== "queue") {
     $("#background-status").textContent = update.message;
     $("#background-status").classList.toggle("has-error", update.state === "error" || update.state === "watch-error");
@@ -1115,7 +1127,11 @@ call("BuildInfo").then((b) => {
   $("#about-version").textContent = b.version;
   $("#about-commit").textContent = b.commit;
   $("#about-date").textContent = b.date;
+  $("#about-mygo").textContent = b.mygo;
+  $("#about-runtime").textContent = b.runtime;
 }).catch(() => {});
+
+call("License").then((text) => { $("#license-text").textContent = text; }).catch(showError);
 
 $("#check-update").onclick = async () => {
   const button = $("#check-update");

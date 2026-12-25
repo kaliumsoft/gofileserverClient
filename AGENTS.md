@@ -26,7 +26,7 @@ Also run `go test -count=1 ./...`, without the race detector. CI runs it only on
 ## State
 
 - Keep shared state together with its lock in one struct, as `desktop` (with its `background` and `backoff` fields) and `signingIn` do. Prefer that over a new package-level variable.
-- Test seams are package-level variables that tests replace: `davClient`, `openBrowser`, `loginPollInterval`, `loginFlowTTL`, `removeLockWait`, `cliRetryBase`, `trashItem`, `smallDownload`. Restore the old value when the test ends.
+- Test seams are package-level variables that tests replace: `davClient`, `openBrowser`, `loginPollInterval`, `loginFlowTTL`, `removeLockWait`, `cliRetryBase`, `trashItem`, `smallDownload`, `watchFiles`. Restore the old value when the test ends.
 - `exclusions.Nextcloud` is read-only embedded data.
 
 ## Errors

@@ -113,7 +113,7 @@ func (Service) PickFolder(current string) (string, error) {
 // appConfigName is the config folder name, fixed for every build name.
 const appConfigName = "gofileserver-sync"
 
-// Run starts the command line when arguments are given, else the desktop app with the pages in web.
+// Run starts the command line when arguments are given, else the desktop app with the pages and the LICENSE file in web.
 func Run(web fs.FS) {
 	args, dir := takeConfigFlag(os.Args[1:])
 	separate := dir != "" // --config starts its own instance on purpose
@@ -154,6 +154,11 @@ func Run(web fs.FS) {
 	}
 	desktop.cpuLevel = cpuLevel
 	cpuPercent.Store(int64(cpuLevels[cpuLevel]))
+	license, err := fs.ReadFile(web, "LICENSE")
+	if err != nil {
+		log.Fatal(err)
+	}
+	licenseText = string(license)
 	mygo.Bind(Service{})
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{Title: "GoFileServer Sync", Width: 900, Height: 720})

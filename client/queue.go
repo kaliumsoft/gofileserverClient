@@ -28,6 +28,7 @@ type QueueState struct {
 	CPULevel string                `json:"cpuLevel"`
 	Waiting  []string              `json:"waiting"`
 	Jobs     map[string]SyncUpdate `json:"jobs"`
+	Watchers map[string]string     `json:"watchers"` // progress of the watchers that still read their folder
 }
 
 type syncQueue struct {
@@ -82,12 +83,19 @@ func (Service) SetTrayHide(enabled bool) error {
 func (Service) Queue() QueueState {
 	desktop.Lock()
 	defer desktop.Unlock()
-	state := QueueState{Parallel: desktop.parallel, CPULevel: desktop.cpuLevel, Waiting: []string{}, Jobs: make(map[string]SyncUpdate)}
+	state := QueueState{Parallel: desktop.parallel, CPULevel: desktop.cpuLevel, Waiting: []string{}, Jobs: make(map[string]SyncUpdate), Watchers: map[string]string{}}
 	for _, job := range desktop.waiting {
 		state.Waiting = append(state.Waiting, job.mapping.ID)
 	}
 	for id, status := range desktop.status {
 		state.Jobs[id] = status
+	}
+	desktop.background.Lock()
+	defer desktop.background.Unlock()
+	for id, watch := range desktop.background.watching {
+		if text := watch.progress(); text != "" {
+			state.Watchers[id] = text
+		}
 	}
 	return state
 }
