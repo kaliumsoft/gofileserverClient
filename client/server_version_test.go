@@ -1,17 +1,22 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-const versionPath = "/ocs/v2.php/apps/gofileserver/version"
+const (
+	versionPath    = "/api/sync/v1/version"
+	oldVersionPath = "/ocs/v2.php/apps/gofileserver/version" // goFileServer 1.0.3
+)
 
 // versionAccount saves an account for server. Saving checks the server over WebDAV, which is faked here.
 func versionAccount(t *testing.T, server, username string) Account {
@@ -64,17 +69,22 @@ func TestServerVersions(t *testing.T) {
 
 	cases := []struct {
 		name, prefix    string
-		version, status reply
+		api             reply // the new address; missing when not set
+		version, status reply // version is the OCS address
 		noPassword      bool
 		want, wantError string
+		asked           string // the requests in order, checked when set
 	}{
-		{name: "new goFileServer", version: ocs(`{"product":"goFileServer","version":"0.0.13-162-gabc1234"}`), status: nextcloud, want: "goFileServer 0.0.13-162-gabc1234"},
-		{name: "Nextcloud", version: missing, status: nextcloud, want: reported},
+		{name: "new goFileServer", api: reply{200, `{"product":"goFileServer","version":"1.1.0"}`}, version: missing, status: nextcloud, want: "goFileServer 1.1.0", asked: "api"},
+		{name: "new goFileServer, path prefix", prefix: "/files/cloud", api: reply{200, `{"product":"goFileServer","version":"1.1.0"}`}, version: missing, status: nextcloud, want: "goFileServer 1.1.0", asked: "api"},
+		{name: "goFileServer 1.0.3", version: ocs(`{"product":"goFileServer","version":"1.0.3"}`), status: nextcloud, want: "goFileServer 1.0.3", asked: "api ocs"},
+		{name: "new address without version", api: reply{200, `{}`}, version: ocs(`{"product":"goFileServer","version":"1.0.3"}`), status: nextcloud, want: "goFileServer 1.0.3", asked: "api ocs"},
+		{name: "Nextcloud", version: missing, status: nextcloud, want: reported, asked: "api ocs status"},
 		{name: "200 without version", version: ocs(`{}`), status: nextcloud, want: reported},
 		{name: "refused password", version: reply{401, ""}, status: nextcloud, want: reported},
 		{name: "path prefix", prefix: "/files/cloud", version: ocs(`{"product":"goFileServer","version":"1.2.3"}`), status: missing, want: "goFileServer 1.2.3"},
-		{name: "path prefix, status.php", prefix: "/cloud", version: missing, status: nextcloud, want: reported},
-		{name: "no password", version: ocs(`{"product":"goFileServer","version":"1.2.3"}`), status: nextcloud, noPassword: true, want: reported},
+		{name: "path prefix, status.php", prefix: "/cloud", version: missing, status: nextcloud, want: reported, asked: "api ocs status"},
+		{name: "no password", version: ocs(`{"product":"goFileServer","version":"1.2.3"}`), status: nextcloud, noPassword: true, want: reported, asked: "status"},
 		{name: "redirect", version: redirect, status: redirect, wantError: silent},
 		{name: "junk", version: reply{200, "<html>"}, status: reply{200, `{"productname":`}, wantError: silent},
 		{name: "wrong types", version: ocs(`[]`), status: reply{200, `{"productname":7,"versionstring":"1"}`}, wantError: silent},
@@ -84,25 +94,34 @@ func TestServerVersions(t *testing.T) {
 		{name: "body over the limit", version: missing, status: reply{200, `{"x":"` + strings.Repeat("a", 1<<20) + `","productname":"Nextcloud","versionstring":"30.0.0"}`}, wantError: silent},
 	}
 	want := map[string]int{}
+	var mu sync.Mutex
+	asked := make([][]string, len(cases))
 	for i, c := range cases {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var answer reply
+			var kind string
 			switch r.URL.Path {
-			case c.prefix + versionPath:
+			case c.prefix + versionPath, c.prefix + oldVersionPath:
 				user, password, _ := r.BasicAuth()
 				if c.noPassword || user == "" || password != "secret" || r.Header.Get("OCS-APIRequest") != "true" || r.Method != "GET" {
 					t.Errorf("%s: version request: %s %v", c.name, r.Method, r.Header)
 				}
-				answer = c.version
+				kind, answer = "api", cmp.Or(c.api, missing)
+				if r.URL.Path == c.prefix+oldVersionPath {
+					kind, answer = "ocs", c.version
+				}
 			case c.prefix + "/status.php":
 				if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.URL.User != nil {
 					t.Errorf("%s: status.php got credentials: %v", c.name, r.Header)
 				}
-				answer = c.status
+				kind, answer = "status", c.status
 			default:
 				t.Errorf("%s: asked for %s", c.name, r.URL.Path)
 				answer = missing
 			}
+			mu.Lock()
+			asked[i] = append(asked[i], kind)
+			mu.Unlock()
 			if answer.status == 302 {
 				http.Redirect(w, r, answer.body+r.URL.Path, http.StatusFound)
 				return
@@ -126,11 +145,11 @@ func TestServerVersions(t *testing.T) {
 
 	// Two servers that never answer: asked one after the other, they would take twice the limit.
 	release := make(chan struct{})
-	var hungStatus atomic.Int32
+	var hungOther atomic.Int32
 	hung := func() *httptest.Server {
 		return httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/status.php" {
-				hungStatus.Add(1)
+			if r.URL.Path != versionPath {
+				hungOther.Add(1)
 			}
 			<-release
 		}))
@@ -179,7 +198,14 @@ func TestServerVersions(t *testing.T) {
 	if stolen.Load() != 0 {
 		t.Error("a redirect was followed")
 	}
-	if hungStatus.Load() != 0 {
-		t.Error("status.php was asked after the server did not answer")
+	if hungOther.Load() != 0 {
+		t.Error("another address was asked after the server did not answer")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for i, c := range cases {
+		if got := strings.Join(asked[i], " "); c.asked != "" && got != c.asked {
+			t.Errorf("%s: asked %q, want %q", c.name, got, c.asked)
+		}
 	}
 }

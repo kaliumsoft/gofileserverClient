@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,7 +47,7 @@ func (Service) ServerVersions() ([]ServerVersion, error) {
 	return out, nil
 }
 
-// serverVersion asks goFileServer's version endpoint and, when a server does not have it, status.php.
+// serverVersion asks goFileServer's version endpoints and, when a server has neither, status.php.
 func serverVersion(account Account) (string, error) {
 	server, err := url.Parse(account.Server)
 	if err != nil {
@@ -61,24 +62,29 @@ func serverVersion(account Account) (string, error) {
 		return http.NewRequestWithContext(ctx, http.MethodGet, server.JoinPath(path).String(), nil)
 	}
 	if credentialErr == nil {
-		req, err := request("ocs/v2.php/apps/gofileserver/version")
-		if err != nil {
-			return "", err
-		}
-		req.SetBasicAuth(account.Username, string(pwd))
-		req.Header.Set("OCS-APIRequest", "true")
-		req.Header.Set("Accept", "application/json")
-		var answer struct {
-			OCS struct {
-				Data struct{ Product, Version string }
+		// The second address is the only one goFileServer 1.0.3 has.
+		for _, path := range []string{"api/sync/v1/version", "ocs/v2.php/apps/gofileserver/version"} {
+			req, err := request(path)
+			if err != nil {
+				return "", err
 			}
-		}
-		if err := askVersion(req, &answer); err != nil {
-			return "", err
-		}
-		product, version := serverText(answer.OCS.Data.Product), serverText(answer.OCS.Data.Version)
-		if product != "" && version != "" {
-			return product + " " + version, nil
+			req.SetBasicAuth(account.Username, string(pwd))
+			req.Header.Set("OCS-APIRequest", "true")
+			req.Header.Set("Accept", "application/json")
+			var answer struct {
+				Product, Version string
+				OCS              struct {
+					Data struct{ Product, Version string }
+				}
+			}
+			if err := askVersion(req, &answer); err != nil {
+				return "", err
+			}
+			product := serverText(cmp.Or(answer.Product, answer.OCS.Data.Product))
+			version := serverText(cmp.Or(answer.Version, answer.OCS.Data.Version))
+			if product != "" && version != "" {
+				return product + " " + version, nil
+			}
 		}
 	}
 	req, err := request("status.php")
