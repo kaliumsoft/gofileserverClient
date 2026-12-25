@@ -279,6 +279,8 @@ async function refresh() {
   const queued = new Map(await Promise.all([...new Set(conflicts.map((c) => c.mappingId))].map(
     async (id) => [id, await call("PendingResolutions", id)])));
   if (request !== refreshID) return;
+  // Conflicts with two versions and no queued choice yet: these wait for the user.
+  const undecided = conflicts.filter((c) => !c.reason.startsWith("not synced: ") && !Object.hasOwn(queued.get(c.mappingId), c.path));
   $("#parallel").checked = queue.parallel;
   $("#cpu-level").value = queue.cpuLevel;
   if (editing && !accounts.some(a => a.id === editing.id)) editAccount();
@@ -393,6 +395,16 @@ async function refresh() {
       : job?.state === "error" ? ["Error", "error"] : job?.state === "missing" ? ["Needs your decision", "warn"]
       : job?.state === "offline" ? ["Retrying", "warn"] : [""];
     details.append(remote, localLine, ...(activity || state === "Error" ? [progress] : []));
+    if (activity && undecided.some((c) => c.mappingId === mapping.id)) {
+      const open = el("button", "text-button", "Open Conflicts to choose what to keep.");
+      open.type = "button";
+      open.onclick = () => {
+        const tab = $('.tab[data-tab="messages"]');
+        tab.click();
+        tab.focus(); // the pressed button is hidden with its panel
+      };
+      details.prepend(el("span", "badge warn waiting", "Waiting for your input"), open);
+    }
     if (state) details.prepend(el("span", `badge ${tone ?? ""}`, state));
     row.dataset.state = state;
     const pause = document.createElement("button");
@@ -615,7 +627,7 @@ async function refresh() {
   $("#pick-remote").disabled = accounts.length === 0;
   $("#mapping-submit").disabled = accounts.length === 0;
   for (const control of [$("#pick-remote"), $("#mapping-submit")]) control.title = accounts.length ? "" : "Add an account first";
-  markTab("messages", conflicts.filter((c) => !c.reason.startsWith("not synced: ") && !Object.hasOwn(queued.get(c.mappingId), c.path)).length);
+  markTab("messages", undecided.length);
   // The status line usually repeats a folder's error, so it counts only when no row does.
   markTab("activity", list.querySelectorAll('[data-state="Error"], [data-state="Needs your decision"]').length
     || Number($("#background-status").classList.contains("has-error")));

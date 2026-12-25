@@ -196,6 +196,7 @@ form > button { align-self: end; }
   background: var(--surface); font-size: 14px; overflow-wrap: anywhere;
 }
 .mapping-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; align-content: center; min-width: 0; }
+.mapping-details > .text-button:not(.local-folder) { justify-self: start; padding-inline: 0; text-align: left; } /* the hint under "Waiting for your input" */
 .mapping-more-wrap { position: relative; display: inline-flex; }
 .mapping-more { min-width: 40px; padding: 0 8px; font-size: 18px; line-height: 1; }
 .mapping-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; display: grid; gap: 6px; min-width: 170px; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
