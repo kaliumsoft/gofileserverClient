@@ -8,6 +8,8 @@ document.addEventListener("click", () => {
 const call = (method, ...args) => mygo.call(`Service.${method}`, ...args);
 const el = (tag, className, textContent = "") => Object.assign(document.createElement(tag), { className, textContent });
 
+const accountName = (account) => [account.alias, `${account.username} @ ${account.server}`].filter(Boolean).join(" · ");
+
 const accountForm = $("#account-form");
 let editing;
 // A new account asks for a user name and app password only on request. Hidden fields are disabled, so "required" ignores them.
@@ -177,9 +179,36 @@ function showTab(name) {
     tab.setAttribute("aria-selected", String(on));
     $("#panel-" + tab.dataset.tab).hidden = !on;
   }
+  if (name === "about") showServerVersions();
 }
 document.querySelectorAll(".tab").forEach((tab) => { tab.onclick = () => showTab(tab.dataset.tab); });
 showTab("activity");
+
+// Asked each time the About tab opens. Only the newest request may write.
+let versionRequest = 0;
+async function showServerVersions() {
+  const request = ++versionRequest;
+  const box = $("#server-versions");
+  try {
+    const accounts = await call("Accounts");
+    if (request !== versionRequest) return;
+    if (!accounts.length) return box.replaceChildren(el("p", "empty", "No accounts yet. Add one in Settings."));
+    const cells = new Map(accounts.map((account) => [account.id, el("dd", "", "Checking…")]));
+    const list = el("dl", "conflict-help");
+    list.append(...accounts.flatMap((account) => [el("dt", "", accountName(account)), cells.get(account.id)]));
+    box.replaceChildren(list);
+    const versions = await call("ServerVersions").catch((error) => accounts.map(({ id }) => ({ accountId: id, error: error.message ?? String(error) })));
+    if (request !== versionRequest) return;
+    for (const { accountId, version, error } of versions) {
+      const cell = cells.get(accountId);
+      if (!cell) continue; // added while the servers were asked
+      cell.textContent = error || version;
+      cell.classList.toggle("has-error", Boolean(error));
+    }
+  } catch (error) {
+    if (request === versionRequest) box.replaceChildren(el("p", "load-error", "Error: " + (error.message ?? error)));
+  }
+}
 
 function editMapping(mapping) {
   editingMapping = mapping;
@@ -290,7 +319,7 @@ async function refresh() {
   select.replaceChildren(...accounts.map((account) => {
     const option = document.createElement("option");
     option.value = account.id;
-    option.textContent = [account.alias, `${account.username} @ ${account.server}`].filter(Boolean).join(" · ");
+    option.textContent = accountName(account);
     return option;
   }));
   if (accounts.some(a => a.id === selected)) select.value = selected;
@@ -302,7 +331,7 @@ async function refresh() {
     const row = document.createElement("div");
     row.className = "mapping";
     const name = document.createElement("span");
-    name.textContent = [account.alias, `${account.username} @ ${account.server}`].filter(Boolean).join(" · ");
+    name.textContent = accountName(account);
     const actions = document.createElement("div");
     const edit = document.createElement("button");
     edit.className = "secondary";

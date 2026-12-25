@@ -243,10 +243,11 @@ form > button { align-self: end; }
 #account-list .mapping { align-items: center; }
 #account-list .mapping > div { display: flex; flex-wrap: wrap; gap: var(--s2); }
 
-.conflict-help { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s2) var(--s4); margin: 0 0 var(--s4); font-size: 13px; }
+.conflict-help { display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr); gap: var(--s2) var(--s4); margin: 0 0 var(--s4); font-size: 13px; }
 .conflict-help[hidden] { display: none; }
-.conflict-help dt { font-weight: 650; }
+.conflict-help dt { font-weight: 650; overflow-wrap: anywhere; }
 .conflict-help dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.conflict-help dd.has-error { color: var(--danger); }
 .conflict-list { display: grid; gap: var(--s3); margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
 .conflict-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); padding: var(--s4); border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); }
 .conflict-group h3 { margin: 0; font-size: 14px; }
