@@ -42,6 +42,8 @@ Also run `go test -count=1 ./...`, without the race detector. CI runs it only on
 
 ## Compatibility
 
+Nextcloud and ownCloud client/server compatibility is a must. This client works with Nextcloud, ownCloud and older goFileServer versions. A feature that only goFileServer has is optional: without it, the client does the same over WebDAV.
+
 Do not change these without a migration decision:
 
 - CLI commands, flags and help text.
