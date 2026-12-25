@@ -165,6 +165,9 @@ func startMappingWatch(ctx context.Context, m Mapping) {
 		MaxEntries: 1 << 20,
 		// Asked about everything the watcher finds, so it can count too.
 		Ignore: func(p string, _ bool) bool {
+			if ctx.Err() != nil {
+				return true // stopped: skip the rest
+			}
 			if watch.read.Load() >= 0 {
 				watch.read.Add(1)
 				if time.Since(last) >= 500*time.Millisecond {

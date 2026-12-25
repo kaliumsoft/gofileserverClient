@@ -333,6 +333,9 @@ func setPaused(ctx context.Context, id string, paused bool) error {
 	if e == nil && changed == 0 {
 		return errors.New("sync folder not found")
 	}
+	if e == nil && paused {
+		stopWatch(id) // it may still read the folder; resume starts a new one
+	}
 	return e
 }
 

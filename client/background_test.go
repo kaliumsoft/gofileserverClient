@@ -96,6 +96,55 @@ func TestSyncDoesNotWaitForTheWatcher(t *testing.T) {
 	}
 }
 
+// Pause also ends a watcher that still reads the folder, and resume starts a new one.
+func TestPauseStopsTheWatcher(t *testing.T) {
+	r := newRig(t)
+	old := watchFiles
+	reading, ended := make(chan struct{}, 9), make(chan bool, 9)
+	watchFiles = func(ctx context.Context, _ string, options mygo.FileWatchOptions) (*mygo.FileWatcher, error) {
+		reading <- struct{}{}
+		<-ctx.Done()
+		ended <- options.Ignore("rest", true) // what is left is skipped
+		return nil, ctx.Err()
+	}
+	// Watchers run only with a background context.
+	ctx, cancel := context.WithCancel(context.Background())
+	background := func(ctx context.Context) {
+		desktop.background.Lock()
+		desktop.background.ctx = ctx
+		desktop.background.Unlock()
+	}
+	background(ctx)
+	r.Cleanup(func() {
+		cancel()
+		<-ended
+		r.waitIdle()
+		background(nil)
+		watchFiles = old
+	})
+	wait := func(what string, c <-chan bool) {
+		t.Helper()
+		select {
+		case skipped := <-c:
+			if !skipped {
+				t.Fatal("it reads the rest of the folder")
+			}
+		case <-time.After(5 * time.Second):
+			ended <- true // for the cleanup
+			t.Fatal(what)
+		}
+	}
+	watchMappingByID(r.m.ID)
+	<-reading
+	r.check((Service{}).SetPaused(r.m.ID, true))
+	wait("pause did not stop the watcher", ended)
+	if text := (Service{}).Queue().Watchers[r.m.ID]; text != "" {
+		t.Fatalf("still shows %q", text)
+	}
+	r.check((Service{}).SetPaused(r.m.ID, false))
+	<-reading
+}
+
 // A download that breaks off removes its temporary file. That must not count as a change, or the next try comes at once.
 func TestBrokenDownloadWaitsForItsRetry(t *testing.T) {
 	r := newRig(t)
