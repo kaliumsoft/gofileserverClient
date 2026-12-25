@@ -58,7 +58,8 @@ async function signIn() {
     await refresh();
   } catch (error) {
     showSigningIn(false);
-    if (signInCanceled) setStatus("Sign-in canceled.");
+    // Only the message reaches JS; this prefix (client/login_flow.go) marks a password to revoke, which must stay visible.
+    if (signInCanceled && !String(error.message ?? error).includes("the server issued an app password that was not saved")) setStatus("Sign-in canceled.");
     else showError(error);
     $("#account-signin").focus();
   }
@@ -691,6 +692,20 @@ $("#sync-now").onclick = () => queueAction("SyncNow");
 $("#stop-all").onclick = () => queueAction("StopSync", "");
 $("#parallel").onchange = event => queueAction("SetParallel", event.target.checked);
 $("#cpu-level").onchange = event => queueAction("SetCPULevel", event.target.value);
+$("#tray-hide").onchange = async (event) => {
+  const box = event.target;
+  setStatus();
+  try {
+    await call("SetTrayHide", box.checked);
+  } catch (error) {
+    box.checked = !box.checked;
+    showError(error);
+  }
+};
+call("TrayHideEnabled").then((on) => { $("#tray-hide").checked = on; }).catch(showError);
+call("TrayAvailable").then((ok) => {
+  if (!ok) $("#tray-hide").parentElement.title = "No tray available: closing or minimizing does not hide the window";
+}).catch(showError);
 
 // First line is a file path: it keeps its tail when too long (".....dir/file.txt").
 // Other lines are plain status text, cut at the end.
@@ -894,6 +909,7 @@ async function queueAction(...args) {
 }
 
 refresh().catch(showError);
+mygo.on("ui:open-settings", () => showTab("settings"));
 mygo.on("sync:update", update => {
   if (update.state === "progress") {
     const progress = document.getElementById("progress-" + update.mappingId);

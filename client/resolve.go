@@ -179,8 +179,10 @@ func applyResolution(ctx context.Context, db *sql.DB, c *http.Client, a Account,
 		return err
 	}
 	incoming := incomingFile.Name()
-	incomingFile.Close()
 	defer os.Remove(incoming)
+	if err := incomingFile.Close(); err != nil {
+		return fmt.Errorf("close temporary download file: %w", err)
+	}
 	options.logf("resolve %s: download remote", rel)
 	received, err := download(ctx, c, a, pwd, r.URL, incoming, r.ETag, nil, options.transfer("Downloading", rel, 1, 1, -1))
 	if err != nil {
@@ -201,7 +203,7 @@ func applyResolution(ctx context.Context, db *sql.DB, c *http.Client, a Account,
 			return fmt.Errorf("local file could not be moved to trash: %v", err)
 		}
 		if err := os.Rename(incoming, p); err != nil {
-			return err
+			return fmt.Errorf("replace local file with download: %w", err)
 		}
 		return saveTransfer(ctx, db, mappingID, rel, r.ETag, received)
 	}
@@ -211,14 +213,15 @@ func applyResolution(ctx context.Context, db *sql.DB, c *http.Client, a Account,
 	}
 	options.logf("resolve %s: keep local as %s", rel, filepath.Base(copyPath))
 	if err := os.Rename(p, copyPath); err != nil {
+		// Still the empty file reserved above: if removal fails, only that stays behind.
 		_ = os.Remove(copyPath)
-		return err
+		return fmt.Errorf("move local file to conflict copy: %w", err)
 	}
 	if err := os.Rename(incoming, p); err != nil {
 		if rerr := os.Rename(copyPath, p); rerr != nil {
 			return fmt.Errorf("keep both failed (%v) and local file could not be restored from %s: %v", err, copyPath, rerr)
 		}
-		return err
+		return fmt.Errorf("keep both: put download in place, local file restored: %w", err)
 	}
 	return saveTransfer(ctx, db, mappingID, rel, r.ETag, received)
 }

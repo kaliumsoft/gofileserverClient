@@ -67,12 +67,22 @@ type SyncUpdate struct {
 var SyncUpdates = mygo.NewEvent[SyncUpdate]("sync:update")
 var mappingDBInit sync.Mutex
 
-func openDB(ctx context.Context) (*sql.DB, error) {
-	dir, err := mygo.App.Path(mygo.PathUserData)
+// privateDataDir returns the folder sub of the user data folder, created for the owner only.
+func privateDataDir(sub string) (string, error) {
+	root, err := mygo.App.Path(mygo.PathUserData)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
+	dir := filepath.Join(root, sub)
 	if err = os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+func openDB(ctx context.Context) (*sql.DB, error) {
+	dir, err := privateDataDir("")
+	if err != nil {
 		return nil, err
 	}
 	db, err := storage.Open(ctx, filepath.Join(dir, "settings.db"))
@@ -111,12 +121,8 @@ func openMappingDB(ctx context.Context, id string) (*sql.DB, error) {
 	}
 	mappingDBInit.Lock()
 	defer mappingDBInit.Unlock()
-	root, err := mygo.App.Path(mygo.PathUserData)
+	dir, err := privateDataDir("mappings")
 	if err != nil {
-		return nil, err
-	}
-	dir := filepath.Join(root, "mappings")
-	if err = os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
 	db, err := storage.Open(ctx, filepath.Join(dir, id+".sqlite3"))
@@ -425,7 +431,10 @@ func storeCredential(id string, password []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(tmp, name)
+	if err = os.Rename(tmp, name); err != nil {
+		return fmt.Errorf("save credential: %w", err)
+	}
+	return nil
 }
 
 func loadCredential(id string) ([]byte, error) {

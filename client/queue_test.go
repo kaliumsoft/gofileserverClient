@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestPauseStopsAWaitingJob(t *testing.T) {
@@ -46,6 +47,71 @@ func TestPauseStopsAWaitingJob(t *testing.T) {
 	}
 	if r.read("sub/a.txt") != "a" {
 		t.Fatal("the other folder did not sync")
+	}
+}
+
+// A run asked for after quit began must not outlive it.
+func TestRunStartedAfterQuitIsCancelled(t *testing.T) {
+	r := newRig(t)
+	r.dav.put("a.txt", "a")
+	ctx, quit := context.WithCancel(context.Background())
+	quit()
+	setBase := func(base context.Context) {
+		desktop.Lock()
+		defer desktop.Unlock()
+		desktop.base = base
+	}
+	setBase(ctx)
+	defer setBase(nil)
+	_, err := desktop.enqueue(context.Background(), r.m.ID)
+	r.check(err)
+	r.waitIdle()
+	if got := (Service{}).Queue().Jobs[r.m.ID].State; got != "stopped" {
+		t.Fatalf("state %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(r.local, "a.txt")); !os.IsNotExist(err) {
+		t.Fatalf("the cancelled run synced a file: %v", err)
+	}
+}
+
+// Quit waits for cancelled runs, so that they remove their partial downloads.
+func TestWaitAfterStopRemovesPartialDownload(t *testing.T) {
+	r := newRig(t)
+	r.dav.put("a.txt", "a")
+	started := make(chan struct{})
+	r.dav.onRequest(func(w http.ResponseWriter, q *http.Request, _ string) bool {
+		if q.Method != "GET" {
+			return false
+		}
+		w.Header().Set("Content-Length", "100")
+		w.Write([]byte("part"))
+		w.(http.Flusher).Flush()
+		close(started)
+		<-q.Context().Done() // until the client gives up
+		return true
+	})
+	_, err := desktop.enqueue(context.Background(), r.m.ID)
+	r.check(err)
+	<-started
+	partial := func() []string {
+		names, err := filepath.Glob(filepath.Join(r.local, tempPrefix+"*"))
+		r.check(err)
+		return names
+	}
+	if len(partial()) != 1 {
+		t.Fatalf("partial downloads %q, want one", partial())
+	}
+	stopRunning("")
+	if left := desktop.wait(quitWait); left != 0 || len(partial()) != 0 {
+		t.Fatalf("%d runs left, partial downloads %q", left, partial())
+	}
+}
+
+func TestWaitGivesUpOnARunThatNeverEnds(t *testing.T) {
+	q := syncQueue{running: map[string]*syncJob{"stuck": {done: make(chan struct{})}}}
+	start := time.Now()
+	if left := q.wait(50 * time.Millisecond); left != 1 || time.Since(start) > quitWait {
+		t.Fatalf("%d runs left after %v", left, time.Since(start))
 	}
 }
 

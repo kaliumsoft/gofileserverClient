@@ -129,7 +129,7 @@ type netReader struct {
 
 func (n netReader) Read(p []byte) (int, error) {
 	count, err := n.r.Read(p)
-	if err != nil && err != io.EOF {
+	if err != nil && !errors.Is(err, io.EOF) {
 		err = &url.Error{Op: "Read", URL: n.target, Err: err}
 	}
 	return count, err

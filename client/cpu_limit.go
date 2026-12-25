@@ -19,15 +19,19 @@ func init() { cpuPercent.Store(int64(cpuLevels["normal"])) }
 var cpuDebt atomic.Int64
 
 // cpuPause sleeps after `work` of CPU time so busy time stays near cpuPercent of wall time.
+// A done ctx ends the sleep early.
 // It collects 20 ms of work per sleep, over all files: a sleep takes at least about 1 ms, far longer than one chunk.
 // shortcut: parallel syncs share one budget, so each of them can still use the full share; upgrade to a limit per process if that matters.
-func cpuPause(work time.Duration) {
+func cpuPause(ctx context.Context, work time.Duration) {
 	p := int(cpuPercent.Load())
 	if p <= 0 || p >= 100 || cpuDebt.Add(int64(work)) < int64(20*time.Millisecond) {
 		return
 	}
 	work = time.Duration(cpuDebt.Swap(0))
-	time.Sleep(work * time.Duration(100-p) / time.Duration(p))
+	select {
+	case <-ctx.Done():
+	case <-time.After(work * time.Duration(100-p) / time.Duration(p)):
+	}
 }
 
 func loadCPULevel() (string, error) {

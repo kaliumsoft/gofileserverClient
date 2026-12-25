@@ -59,107 +59,17 @@ func runCLI(args []string) error {
 	case "mappings":
 		result, err = mappings(ctx)
 	case "conflicts":
-		var ms []Mapping
-		var rows []Conflict
-		if ms, err = mappings(ctx); err == nil {
-			rows, err = conflicts(ctx)
-		}
-		for _, m := range ms {
-			reason := m.Error
-			// conflicts() gives a folder whose list cannot be read the path ".".
-			if i := slices.IndexFunc(rows, func(c Conflict) bool { return c.MappingID == m.ID && c.Path == "." }); i >= 0 {
-				reason = strings.TrimPrefix(rows[i].Reason, notSyncedPrefix)
-				rows = slices.Delete(rows, i, i+1)
-			}
-			if reason != "" {
-				unlisted = errors.Join(unlisted, fmt.Errorf("conflicts of %s (%s) are not listed: %s", m.RemoteLabel, m.ID, reason))
-			}
-		}
-		result = rows
+		result, unlisted, err = cliConflicts(ctx)
 	case "sync":
-		options := syncOptions{output: os.Stderr}
-		for i := 1; i < len(args); i++ {
-			flag := args[i]
-			switch flag {
-			case "--mapping":
-				i++
-				if i >= len(args) || args[i] == "" || options.mappingID != "" {
-					return fmt.Errorf("provide one --mapping MAPPING_ID")
-				}
-				options.mappingID = args[i]
-			case "--verbose", "-v":
-				options.verbose = true
-			case "--progress":
-				options.progress = true
-			default:
-				return fmt.Errorf("unknown sync option %q", flag)
-			}
-		}
-		result, err = syncAllWithOptions(ctx, options)
+		result, err = cliSync(ctx, args)
 	case "pause", "resume":
-		paused := args[0] == "pause"
-		verb := map[bool]string{true: "Paused", false: "Resumed"}[paused]
-		if len(args) == 2 && args[1] == "--all" {
-			ms, err := readMappings(ctx, "")
-			if err != nil {
-				return err
-			}
-			for _, m := range ms {
-				if err := setPaused(ctx, m.ID, paused); err != nil {
-					return err
-				}
-				fmt.Printf("%s %s\n", verb, m.ID)
-			}
-			return nil
-		}
-		if len(args) != 2 || args[1] == "" {
-			return fmt.Errorf("usage: gofileserver-sync %s MAPPING_ID|--all", args[0])
-		}
-		if err := setPaused(ctx, args[1], paused); err != nil {
-			return err
-		}
-		fmt.Printf("%s %s\n", verb, args[1])
-		return nil
+		return cliPause(ctx, args)
 	case "remove-account":
-		if len(args) != 2 {
-			return fmt.Errorf("usage: gofileserver-sync remove-account ACCOUNT_ID")
-		}
-		return removeAccount(ctx, args[1])
+		return cliRemoveAccount(ctx, args)
 	case "add-account", "edit-account":
-		var id string
-		var alias *string
-		if len(args) >= 3 && args[len(args)-2] == "--alias" {
-			alias = &args[len(args)-1]
-			args = args[:len(args)-2]
-		}
-		if args[0] == "edit-account" {
-			if len(args) != 4 || args[1] == "" {
-				return fmt.Errorf("usage: gofileserver-sync edit-account ACCOUNT_ID SERVER USERNAME")
-			}
-			id = args[1]
-			args = args[1:]
-		} else if len(args) != 3 {
-			return fmt.Errorf("usage: gofileserver-sync add-account SERVER USERNAME")
-		}
-		var password []byte
-		if term.IsTerminal(int(os.Stdin.Fd())) {
-			fmt.Fprint(os.Stderr, "App password: ")
-			password, err = term.ReadPassword(int(os.Stdin.Fd()))
-			fmt.Fprintln(os.Stderr)
-		} else {
-			password, err = io.ReadAll(os.Stdin)
-		}
-		if err == nil {
-			password = []byte(strings.TrimSuffix(strings.TrimSuffix(string(password), "\n"), "\r"))
-			defer clear(password)
-			err = saveAccount(ctx, id, args[1], args[2], string(password), alias)
-		}
-		return err
+		return cliSaveAccount(ctx, args)
 	case "add-mapping":
-		if len(args) != 4 {
-			return fmt.Errorf("usage: gofileserver-sync add-mapping ACCOUNT_ID REMOTE_PATH LOCAL_PATH")
-		}
-		return addMapping(ctx, args[1], args[2], args[3])
+		return cliAddMapping(ctx, args)
 	default:
 		printCLIHelp()
 		return fmt.Errorf("unknown command %q", args[0])
@@ -167,6 +77,126 @@ func runCLI(args []string) error {
 	if err != nil {
 		return err
 	}
+	return printCLIResult(result, jsonOutput, unlisted)
+}
+
+// cliConflicts also returns, as unlisted, the folders whose conflicts cannot be read.
+func cliConflicts(ctx context.Context) (rows []Conflict, unlisted, err error) {
+	var ms []Mapping
+	if ms, err = mappings(ctx); err == nil {
+		rows, err = conflicts(ctx)
+	}
+	for _, m := range ms {
+		reason := m.Error
+		// conflicts() gives a folder whose list cannot be read the path ".".
+		if i := slices.IndexFunc(rows, func(c Conflict) bool { return c.MappingID == m.ID && c.Path == "." }); i >= 0 {
+			reason = strings.TrimPrefix(rows[i].Reason, notSyncedPrefix)
+			rows = slices.Delete(rows, i, i+1)
+		}
+		if reason != "" {
+			unlisted = errors.Join(unlisted, fmt.Errorf("conflicts of %s (%s) are not listed: %s", m.RemoteLabel, m.ID, reason))
+		}
+	}
+	return rows, unlisted, err
+}
+
+func cliSync(ctx context.Context, args []string) ([]SyncResult, error) {
+	options := syncOptions{output: os.Stderr}
+	for i := 1; i < len(args); i++ {
+		flag := args[i]
+		switch flag {
+		case "--mapping":
+			i++
+			if i >= len(args) || args[i] == "" || options.mappingID != "" {
+				return nil, fmt.Errorf("provide one --mapping MAPPING_ID")
+			}
+			options.mappingID = args[i]
+		case "--verbose", "-v":
+			options.verbose = true
+		case "--progress":
+			options.progress = true
+		default:
+			return nil, fmt.Errorf("unknown sync option %q", flag)
+		}
+	}
+	return syncAllWithOptions(ctx, options)
+}
+
+func cliPause(ctx context.Context, args []string) error {
+	paused := args[0] == "pause"
+	verb := map[bool]string{true: "Paused", false: "Resumed"}[paused]
+	if len(args) == 2 && args[1] == "--all" {
+		ms, err := readMappings(ctx, "")
+		if err != nil {
+			return err
+		}
+		for _, m := range ms {
+			if err := setPaused(ctx, m.ID, paused); err != nil {
+				return err
+			}
+			fmt.Printf("%s %s\n", verb, m.ID)
+		}
+		return nil
+	}
+	if len(args) != 2 || args[1] == "" {
+		return fmt.Errorf("usage: gofileserver-sync %s MAPPING_ID|--all", args[0])
+	}
+	if err := setPaused(ctx, args[1], paused); err != nil {
+		return err
+	}
+	fmt.Printf("%s %s\n", verb, args[1])
+	return nil
+}
+
+func cliRemoveAccount(ctx context.Context, args []string) error {
+	if len(args) != 2 {
+		return fmt.Errorf("usage: gofileserver-sync remove-account ACCOUNT_ID")
+	}
+	return removeAccount(ctx, args[1])
+}
+
+// cliSaveAccount runs add-account and edit-account.
+func cliSaveAccount(ctx context.Context, args []string) error {
+	var id string
+	var alias *string
+	if len(args) >= 3 && args[len(args)-2] == "--alias" {
+		alias = &args[len(args)-1]
+		args = args[:len(args)-2]
+	}
+	if args[0] == "edit-account" {
+		if len(args) != 4 || args[1] == "" {
+			return fmt.Errorf("usage: gofileserver-sync edit-account ACCOUNT_ID SERVER USERNAME")
+		}
+		id = args[1]
+		args = args[1:]
+	} else if len(args) != 3 {
+		return fmt.Errorf("usage: gofileserver-sync add-account SERVER USERNAME")
+	}
+	var password []byte
+	var err error
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		fmt.Fprint(os.Stderr, "App password: ")
+		password, err = term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Fprintln(os.Stderr)
+	} else {
+		password, err = io.ReadAll(os.Stdin)
+	}
+	if err == nil {
+		password = []byte(strings.TrimSuffix(strings.TrimSuffix(string(password), "\n"), "\r"))
+		defer clear(password)
+		err = saveAccount(ctx, id, args[1], args[2], string(password), alias)
+	}
+	return err
+}
+
+func cliAddMapping(ctx context.Context, args []string) error {
+	if len(args) != 4 {
+		return fmt.Errorf("usage: gofileserver-sync add-mapping ACCOUNT_ID REMOTE_PATH LOCAL_PATH")
+	}
+	return addMapping(ctx, args[1], args[2], args[3])
+}
+
+func printCLIResult(result any, jsonOutput bool, unlisted error) error {
 	failed := syncFailures(result)
 	if jsonOutput {
 		enc := json.NewEncoder(os.Stdout)

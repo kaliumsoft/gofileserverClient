@@ -57,7 +57,7 @@ func (r *progressReader) Read(p []byte) (int, error) {
 	if n > 0 && r.cb != nil {
 		r.cb(r.n, r.total, false)
 	}
-	if err == io.EOF && r.short != nil && r.n < r.total {
+	if errors.Is(err, io.EOF) && r.short != nil && r.n < r.total {
 		err = r.short
 	}
 	return n, err
@@ -213,7 +213,11 @@ func download(ctx context.Context, c *http.Client, a Account, pwd []byte, remote
 		}
 	}
 	// shortcut: a write landing between this check and the rename is still lost; close it with a cross-process lock plus renameat2(RENAME_NOREPLACE) if that ever matters.
-	return fileStat{info.Size(), info.ModTime().UnixNano(), hex.EncodeToString(digest.Sum(nil))}, os.Rename(name, local)
+	err := os.Rename(name, local)
+	if err != nil {
+		err = fmt.Errorf("replace local file with download: %w", err)
+	}
+	return fileStat{info.Size(), info.ModTime().UnixNano(), hex.EncodeToString(digest.Sum(nil))}, err
 }
 
 // upload sends the file and returns the ETag from the PUT response and the hash of the bytes sent.

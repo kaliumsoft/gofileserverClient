@@ -158,18 +158,26 @@ func browserSignIn(ctx context.Context, id, server string, alias *string) error 
 	deadline := time.Now().Add(time.Minute)
 	for {
 		err = saveAccount(ctx, id, base, username, result.AppPassword, alias)
-		if err != nil && ctx.Err() != nil {
-			return errSignInCanceled
-		}
-		if !errors.Is(err, errSyncRunning) || time.Now().After(deadline) {
-			return err
+		if ctx.Err() != nil || !errors.Is(err, errSyncRunning) || time.Now().After(deadline) {
+			break
 		}
 		select {
 		case <-ctx.Done():
-			return errSignInCanceled
 		case <-time.After(loginPollInterval):
 		}
 	}
+	if err != nil && ctx.Err() != nil {
+		// A cancel must not lose the password: try once more without it.
+		last, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer done()
+		if err = saveAccount(last, id, base, username, result.AppPassword, alias); err != nil {
+			err = fmt.Errorf("%w: %w", errSignInCanceled, err)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("the server issued an app password that was not saved; revoke it there: %w", err)
+	}
+	return nil
 }
 
 // loginPost sends one request of the flow and decodes a 200 answer into out.
@@ -195,7 +203,10 @@ func loginPost(ctx context.Context, target, agent string, form url.Values, out a
 	if res.StatusCode != http.StatusOK {
 		return res.StatusCode, statusError("POST", target, res)
 	}
-	return res.StatusCode, json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(out)
+	if err = json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(out); err != nil {
+		err = fmt.Errorf("decode server answer: %w", err)
+	}
+	return res.StatusCode, err
 }
 
 // sameOrigin reports whether raw has the scheme, host and port of server, and returns it re-encoded.

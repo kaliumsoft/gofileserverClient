@@ -64,6 +64,8 @@ func (Service) SaveExclusions(id, text string) error {
 	for _, rule := range rules {
 		statements = append(statements, storage.Statement{SQL: "INSERT OR REPLACE INTO exclusions(mapping_id,path) VALUES(?,?)", Args: []any{id, ":" + rule}})
 	}
-	err = storage.Transaction(ctx, db, statements)
-	return err
+	if err = storage.Transaction(ctx, db, statements); err != nil {
+		return fmt.Errorf("save exclusions: %w", err)
+	}
+	return nil
 }
