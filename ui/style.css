@@ -117,7 +117,7 @@ main { width: min(880px, 100%); margin: 0 auto; padding: 28px 24px 40px; }
 
 .remove-choice { display: grid; gap: var(--s1); border: 0; padding: 0; margin: var(--s3) 0; }
 .remove-choice label { display: flex; gap: var(--s2); align-items: center; min-height: 40px; color: var(--text); }
-.remove-choice input { width: 16px; height: 16px; flex: none; }
+.remove-choice input { width: 16px; height: 16px; flex: none; accent-color: var(--primary); }
 .remove-choice p { margin: -4px 0 0; padding-left: 21px; font-size: 13px; }
 
 /* Header: one line, theme switch on the right. */
@@ -143,7 +143,7 @@ h3 { margin: 0 0 var(--s1); font-size: 16px; font-weight: 650; overflow-wrap: an
 .badge.warn { color: var(--conflict); }
 .badge.error { color: var(--danger); }
 .has-error::before { content: "Error: "; }
-.has-error, .load-error, #search-results p.has-error, dialog p.load-error { color: var(--danger); }
+p.has-error, #background-status.has-error, #search-results p.has-error, .load-error, dialog p.load-error { color: var(--danger); }
 
 form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
 label { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: 13px; font-weight: 600; }
@@ -160,7 +160,7 @@ input, select, textarea {
 }
 input::placeholder { color: var(--muted); }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid transparent; border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 60%, transparent); }
-a:focus-visible, [tabindex]:focus-visible, input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; box-shadow: none; }
+a:focus-visible, summary:focus-visible, [tabindex]:focus-visible, input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; box-shadow: none; }
 
 button {
   min-height: 40px; padding: var(--s1) var(--s4);
@@ -188,13 +188,13 @@ form > button { align-self: end; }
 .folder-field label { margin-bottom: 0; }
 
 /* Accounts and folders are flat rows with one hairline each. */
-.mapping-list { display: grid; gap: 8px; margin-bottom: 14px; }
+.mapping-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 14px; }
 .mapping {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px;
   padding: 12px 14px; border: 1px solid var(--hairline); border-radius: var(--radius);
   background: var(--surface); font-size: 14px; overflow-wrap: anywhere;
 }
-.mapping-details { display: grid; gap: 4px; align-content: center; min-width: 0; }
+.mapping-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; align-content: center; min-width: 0; }
 .mapping-more-wrap { position: relative; display: inline-flex; }
 .mapping-more { min-width: 40px; padding: 0 8px; font-size: 18px; line-height: 1; }
 .mapping-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; display: grid; gap: 6px; min-width: 170px; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
@@ -210,13 +210,12 @@ form > button { align-self: end; }
 .job-progress > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .job-progress.job-error { color: var(--danger); }
 .job-progress.job-error > span { white-space: normal; overflow-wrap: anywhere; overflow: visible; text-overflow: clip; }
-.job-file { direction: rtl; unicode-bidi: plaintext; }
+.job-file { direction: rtl; } /* cuts the start of a long path; <bdi> keeps the path itself left to right */
 
 #sync-now { min-width: 110px; }
-#stop-all { margin-left: 8px; }
-#queue-summary { margin-left: 10px; font-size: 13px; color: var(--muted); }
+#queue-summary { font-size: 13px; color: var(--muted); }
 #background-status { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; margin-top: 10px; }
-.debug-stats { position: fixed; left: 8px; bottom: 6px; z-index: 30; font: 11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--muted); pointer-events: none; }
+.debug-stats { position: fixed; left: 8px; bottom: 6px; z-index: 30; background: var(--bg); font: 11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--muted); pointer-events: none; }
 .settings-status { margin: var(--s2) 0 0; color: var(--primary); font-size: 13px; overflow-wrap: anywhere; }
 .settings-status:empty { margin: 0; }
 #status { max-height: 6.4em; overflow: auto; margin: 0 0 8px; color: var(--primary); font: 13px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -283,14 +282,14 @@ dialog button { margin-top: var(--s1); }
 #remote-browser { width: min(440px, 88vw); }
 #remote-location { color: var(--primary); font-weight: 600; }
 #remote-folders { display: grid; gap: 4px; max-height: 40vh; overflow: auto; margin-bottom: 14px; }
-#remote-folders button { display: flex; justify-content: space-between; align-items: center; text-align: left; height: auto; min-height: 38px; padding: 8px 10px; background: transparent; color: var(--text); border-color: transparent; white-space: normal; overflow-wrap: anywhere; }
+#remote-folders button { display: flex; justify-content: space-between; align-items: center; text-align: left; height: auto; min-height: 40px; padding: 8px 10px; background: transparent; color: var(--text); border-color: transparent; white-space: normal; overflow-wrap: anywhere; }
 #remote-folders button:hover:not(:disabled) { background: var(--primary-soft); }
 #remote-folders button::after { content: "›"; color: var(--muted); }
 
 #rules-dialog { width: min(520px, 90vw); max-width: 90vw; font-size: 14px; }
 #rules { height: auto; min-height: 120px; max-height: 40vh; padding: 10px; resize: vertical; font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
 #rules-dialog details { margin-bottom: 12px; }
-#rules-dialog summary { cursor: pointer; color: var(--primary); }
+#rules-dialog summary { line-height: 40px; cursor: pointer; color: var(--primary); }
 #inherited pre { max-height: 18vh; overflow: auto; color: var(--muted); }
 
 #missing-paths { white-space: pre-wrap; color: var(--primary); }
@@ -305,6 +304,7 @@ dialog button { margin-top: var(--s1); }
   .conflict-help { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .conflict-help dd { margin-bottom: var(--s2); }
   .tabs .tab { padding: 0 10px; }
+  .job-progress > .job-detail { white-space: normal; overflow-wrap: anywhere; } /* no room for one line: wrap, do not cut */
 }
 
 @media (prefers-reduced-motion: reduce) {

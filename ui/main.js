@@ -370,7 +370,7 @@ async function refresh() {
     };
     local.textContent = mapping.local;
     const localLine = document.createElement("span");
-    localLine.append("Local Path: ", local);
+    localLine.append("Local folder: ", local);
     const job = queue.jobs[mapping.id];
     const position = queue.waiting.indexOf(mapping.id);
     const busy = Number.isFinite(rank(mapping));
@@ -379,9 +379,14 @@ async function refresh() {
     const progress = document.createElement("div");
     if (activity) progress.id = "progress-" + mapping.id;
     progress.className = "job-progress";
-    renderProgress(progress, mapping.error || (mapping.paused ? "Paused" : position >= 0
-      ? `Waiting · ${position + 1} of ${queue.waiting.length}` : job?.message || "Not synced yet"), Boolean(broken) || job?.state === "error");
-    details.append(remote, localLine, ...(activity || broken ? [progress] : []));
+    renderProgress(progress, mapping.error || (mapping.paused ? "Nothing runs until you resume it from the ⋯ menu." : position >= 0
+      ? `Position ${position + 1} of ${queue.waiting.length} in the queue` : job?.message || "Not synced yet"), Boolean(broken) || job?.state === "error");
+    // Both lists use the same word for the same state.
+    const [state, tone] = broken ? ["Error", "error"] : mapping.paused ? ["Paused"] : position >= 0 ? ["Waiting"] : busy ? ["Syncing"]
+      : job?.state === "error" ? ["Error", "error"] : job?.state === "missing" ? ["Needs your decision", "warn"]
+      : job?.state === "offline" ? ["Retrying", "warn"] : [""];
+    details.append(remote, localLine, ...(activity || state === "Error" ? [progress] : []));
+    if (state) details.prepend(el("span", `badge ${tone ?? ""}`, state));
     const pause = document.createElement("button");
     pause.type = "button";
     pause.className = "menu-item";
@@ -406,7 +411,7 @@ async function refresh() {
     const missing = job?.state === "missing";
     const offline = job?.state === "offline";
     sync.textContent = missing ? "Review" : busy ? "Stop" : offline ? "Retry now" : "Force sync";
-    sync.className = "sync-folder";
+    sync.className = missing ? "sync-folder" : "sync-folder secondary"; // filled only when a decision waits
     sync.disabled = job?.state === "ignored" || job?.state === "stopping" || ((mapping.paused || Boolean(broken)) && !busy);
     sync.title = sync.disabled ? broken || (mapping.paused ? "Paused. Resume first." : job?.state === "ignored" ? "Ignored until restart" : "Stopping…") : "";
     sync.setAttribute("aria-label", `${sync.textContent} ${mapping.local}`);
@@ -458,8 +463,6 @@ async function refresh() {
       row.append(details, actions);
       return row;
     }
-    const state = broken ? "Error" : mapping.paused ? "Paused" : position >= 0 ? "Waiting" : busy ? "Syncing" : "";
-    if (state) details.prepend(el("span", broken ? "badge error" : "badge", state));
     // Editing waits for the running sync; Stop sync lets the user change it now.
     edit.disabled = busy || Boolean(broken);
     edit.title = broken || (busy ? "Can't edit while syncing" : "");
@@ -590,11 +593,13 @@ async function refresh() {
 
   $("#pick-remote").disabled = accounts.length === 0;
   $("#mapping-submit").disabled = accounts.length === 0;
+  for (const control of [$("#pick-remote"), $("#mapping-submit")]) control.title = accounts.length ? "" : "Add an account first";
   const busy = mappings.filter(m => Number.isFinite(rank(m))).length;
   $("#stop-all").disabled = busy === 0;
   $("#stop-all").title = busy === 0 ? "Nothing is syncing" : "";
   $("#sync-now").disabled = !mappings.some(m => !m.error && !m.paused && !Number.isFinite(rank(m)) &&
     !["ignored", "missing"].includes(queue.jobs[m.id]?.state));
+  $("#sync-now").title = !$("#sync-now").disabled ? "" : mappings.length ? "No folder is ready to sync" : "Add a sync folder in Settings first";
   const pending = mappings.find(m => !m.paused && queue.jobs[m.id]?.state === "missing");
   if (pending && !$("dialog[open]")) reviewMissing(pending);
   $("#queue-summary").textContent = busy ? `${busy - queue.waiting.length} active · ${queue.waiting.length} waiting` : "";
@@ -651,7 +656,7 @@ $("#search-form").onsubmit = (event) => {
     const row = (hit) => {
       const item = make("article", { className: "mapping" });
       const details = make("div", { className: "mapping-details" });
-      const local = make("span", { textContent: hit.local ? "Local Path: " : "Only on the server", className: hit.local ? "" : "badge" });
+      const local = make("span", { textContent: hit.local ? "Local path: " : "Only on the server", className: hit.local ? "" : "badge" });
       if (hit.local) {
         const show = make("button", { type: "button", className: "text-button local-folder", title: "Show in file manager", textContent: hit.local });
         show.onclick = async () => {
@@ -686,8 +691,10 @@ $("#pick-remote").onclick = () => {
     const path = parts.join("/");
     $("#remote-location").textContent = "/" + path;
     up.disabled = !parts.length;
+    up.title = up.disabled ? "Already at the top folder" : "";
     up.onclick = () => visit(parts.slice(0, -1));
     select.disabled = true;
+    select.title = "Wait until the folders are loaded";
     folders.replaceChildren();
     message.textContent = "Loading folders…";
     message.className = "";
@@ -703,6 +710,7 @@ $("#pick-remote").onclick = () => {
         folders.append(button);
       }
       select.disabled = false;
+      select.title = "";
       select.onclick = () => {
         if ($("#account-select").value === account) $("#remote-path").value = path || ".";
         browser.close();
@@ -710,6 +718,7 @@ $("#pick-remote").onclick = () => {
     } catch (error) {
       if (request !== browseRequest) return;
       message.className = "load-error";
+      select.title = "The folders could not be loaded";
       message.textContent = String(error);
     }
   }
@@ -773,7 +782,8 @@ function renderProgress(element, text, isError = false) {
   if (rest.length) {
     const file = document.createElement("span");
     file.className = "job-file";
-    file.textContent = first;
+    file.title = first;
+    file.append(Object.assign(document.createElement("bdi"), { dir: "ltr", textContent: first }));
     children.push(file);
   } else {
     children.push(Object.assign(document.createElement("span"), { className: "job-detail", textContent: first }));
@@ -986,7 +996,10 @@ mygo.on("sync:update", update => {
     if (progress) renderProgress(progress, update.message);
     return;
   }
-  if (update.state !== "queue") $("#background-status").textContent = update.message;
+  if (update.state !== "queue") {
+    $("#background-status").textContent = update.message;
+    $("#background-status").classList.toggle("has-error", update.state === "error" || update.state === "watch-error");
+  }
   if (update.state === "trashed" || update.state === "error") {
     $("#settings-status").textContent = update.message;
     $("#settings-status").classList.toggle("has-error", update.state === "error");
