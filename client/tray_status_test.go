@@ -15,6 +15,7 @@ func TestTrayStatusLines(t *testing.T) {
 		}
 		return q
 	}
+	planned := func(q QueueState) QueueState { q.Planned = map[string]bool{"a": true}; return q }
 	broken := folder("b")
 	broken.Error = "history unreadable"
 	for _, test := range []struct {
@@ -27,6 +28,8 @@ func TestTrayStatusLines(t *testing.T) {
 		{"no folders", QueueState{}, nil, AppStats{DownKB: 9}, []string{"No sync folders configured"}},
 		{"up to date", jobs("a", "done", "", "b", "done", ""), []Mapping{folder("a"), folder("b")}, AppStats{DownKB: 9},
 			[]string{"Up to date"}},
+		{"changes waiting", planned(jobs("a", "done", "", "b", "done", "")), []Mapping{folder("a"), folder("b")}, AppStats{},
+			[]string{"Changes waiting", "Changes waiting: 1"}},
 		{"paused, offline and errors",
 			jobs("a", "paused", "", "c", "offline", "", "d", "error", "no"),
 			[]Mapping{paused("a"), broken, folder("c"), folder("d")}, AppStats{},

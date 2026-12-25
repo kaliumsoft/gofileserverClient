@@ -9,7 +9,7 @@ import (
 
 // traySummary counts the sync folders by what the tray menu has to tell about them.
 type traySummary struct {
-	Folders, Active, Waiting, Paused, Offline, Errors, Missing, Skipped int
+	Folders, Active, Waiting, Paused, Offline, Errors, Missing, Skipped, Planned int
 }
 
 func summarizeTray(q QueueState, folders []Mapping) traySummary {
@@ -34,6 +34,8 @@ func summarizeTray(q QueueState, folders []Mapping) traySummary {
 		case state != "done":
 			// "waiting", "checking", "idle" or not listed yet: not known to be up to date.
 			s.Waiting++
+		case q.Planned[m.ID]:
+			s.Planned++ // done, but changed since
 		}
 	}
 	return s
@@ -51,6 +53,8 @@ func (s traySummary) headline() string {
 		return "Offline, retrying"
 	case s.Active+s.Waiting > 0:
 		return "Syncing"
+	case s.Planned > 0:
+		return "Changes waiting"
 	case s.Paused == s.Folders:
 		return "Paused"
 	case s.Skipped > 0:
@@ -70,7 +74,7 @@ func trayStatusLines(q QueueState, folders []Mapping, speed AppStats) []string {
 	for _, c := range []struct {
 		label string
 		n     int
-	}{{"Errors", s.Errors}, {"Missing local files", s.Missing}, {"Retrying", s.Offline}, {"Paused", s.Paused}, {"Stopped or ignored", s.Skipped}} {
+	}{{"Errors", s.Errors}, {"Missing local files", s.Missing}, {"Retrying", s.Offline}, {"Changes waiting", s.Planned}, {"Paused", s.Paused}, {"Stopped or ignored", s.Skipped}} {
 		if c.n > 0 {
 			lines = append(lines, fmt.Sprintf("%s: %d", c.label, c.n))
 		}

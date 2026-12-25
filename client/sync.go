@@ -42,8 +42,9 @@ type syncOptions struct {
 
 	activity      func(string)
 	missingAction string
-	finished      *int // counts finished transfers, so a retry can tell a slow link from a dead one
-	quick         bool // only local files changed: unchanged server folders are not listed again
+	finished      *int  // counts finished transfers, so a retry can tell a slow link from a dead one
+	quick         bool  // only local files changed: unchanged server folders are not listed again
+	changed       *bool // set when the run transferred or deleted something, also one that then failed
 }
 
 func (o syncOptions) logf(format string, args ...any) {
@@ -329,6 +330,9 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		client: client, pwd: pwd, db: db, decisions: decisions,
 		remote: map[string]remoteFile{}, remoteDirs: map[string]bool{}, held: map[string]bool{}, fresh: map[string]bool{},
 	}
+	if options.changed != nil {
+		defer func() { *options.changed = s.downloaded+s.uploaded+s.otherChanges > 0 }()
+	}
 	if err := s.loadState(ctx); err != nil {
 		return "", err
 	}
@@ -409,6 +413,7 @@ type syncRun struct {
 	// held has the paths this run listed as a conflict or as not synced. Nothing at or below them is touched.
 	held                                        map[string]bool
 	downloaded, uploaded, conflicted, notSynced int
+	otherChanges                                int // deletions and applied conflict choices, on either side
 }
 
 // loadState reads what earlier runs left in the mapping database.
@@ -890,6 +895,9 @@ func (s *syncRun) compareRemote(ctx context.Context, files []string) (deletions 
 		}
 		if d, ok := s.decisions[rel]; ok {
 			err := applyResolution(ctx, s.db, s.client, s.a, s.pwd, s.m.ID, rel, r, p, d, s.options)
+			if err == nil {
+				s.otherChanges++
+			}
 			if err != nil && stopsSync(err) {
 				return nil, err // the choice waits for the next run
 			}
@@ -1242,6 +1250,7 @@ func (s *syncRun) applyRemoteDeletions(ctx context.Context, deletions []string) 
 				if err := trashItem(p); err != nil {
 					return s.recordConflict(ctx, rel, "local file could not be moved to trash: "+err.Error())
 				}
+				s.otherChanges++
 				s.options.logf("move to trash %s", rel)
 			} else {
 				s.options.logf("resolve %s: upload local as new file", rel)
@@ -1273,6 +1282,7 @@ func (s *syncRun) applyRemoteDeletions(ctx context.Context, deletions []string) 
 		if err := trashItem(p); err != nil {
 			return s.recordConflict(ctx, rel, "remote file was deleted; local file could not be moved to trash: "+err.Error())
 		}
+		s.otherChanges++
 		s.options.logf("move to trash %s", rel)
 		return forget()
 	}
@@ -1516,6 +1526,7 @@ func (s *syncRun) deleteRemoteFiles(ctx context.Context, deletions []string, not
 		if err != nil {
 			return err
 		}
+		s.otherChanges++
 		if err := deleteBaseline(ctx, s.db, s.m.ID, rel); err != nil {
 			return err
 		}
@@ -1568,6 +1579,7 @@ func (s *syncRun) deleteFolders(ctx context.Context, goneLocally, goneRemotely [
 		} else if err != nil {
 			return err
 		}
+		s.otherChanges++
 		delete(s.remoteDirs, rel)
 		return forgetFolder(rel)
 	}
@@ -1587,6 +1599,7 @@ func (s *syncRun) deleteFolders(ctx context.Context, goneLocally, goneRemotely [
 		if s.remoteDirs[rel] || !s.listedNow(rel) || os.Remove(filepath.Join(s.local, filepath.FromSlash(rel))) != nil {
 			continue
 		}
+		s.otherChanges++
 		s.options.logf("delete local folder %s", rel)
 		if err := forgetFolder(rel); err != nil {
 			return err
