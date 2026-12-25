@@ -42,7 +42,7 @@ The current app name is GoFileServer Sync. No additional brand assets or voice r
 
 - `DESIGN.md` records the intended sync behavior, WebDAV contract, security requirements, reliability goals, and acceptance criteria.
 - `README.md` describes current MVP behavior and setup requirements.
-- `main.go`, `store.go`, and `sync.go` are the current Go/MyGo implementation.
+- `main.go`, `client/store.go`, and `client/sync.go` are the current Go/MyGo implementation.
 - No user research, testimonials, product imagery, or accessibility standard is recorded. Do not invent these.
 
 ## Product Principles
