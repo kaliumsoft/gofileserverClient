@@ -482,7 +482,7 @@ async function refresh() {
     const sync = document.createElement("button");
     const missing = job?.state === "missing";
     const offline = job?.state === "offline";
-    sync.textContent = missing ? "Review" : busy ? "Stop" : offline ? "Retry now" : "Force sync";
+    sync.textContent = missing ? "Review" : busy ? "Stop" : offline ? "Retry now" : "Sync now";
     sync.className = missing ? "sync-folder" : "sync-folder secondary"; // filled only when a decision waits
     sync.disabled = job?.state === "ignored" || job?.state === "stopping" || ((mapping.paused || Boolean(broken)) && !busy);
     sync.title = sync.disabled ? broken || (mapping.paused ? "Paused. Resume first." : job?.state === "ignored" ? "Ignored until restart" : "Stopping…") : "";
