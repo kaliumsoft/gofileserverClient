@@ -265,6 +265,9 @@ async function refresh() {
   const [accounts, mappings, conflicts, queue] = await Promise.all([
     call("Accounts"), call("Mappings"), call("Conflicts"), call("Queue"),
   ]);
+  // Choices no sync has applied yet, by mapping ID and path.
+  const queued = new Map(await Promise.all([...new Set(conflicts.map((c) => c.mappingId))].map(
+    async (id) => [id, await call("PendingResolutions", id)])));
   if (request !== refreshID) return;
   $("#parallel").checked = queue.parallel;
   $("#cpu-level").value = queue.cpuLevel;
@@ -519,12 +522,22 @@ async function refresh() {
       return button;
     };
     if (!groupChoices.length) bulk.textContent = "Nothing to choose here. Fix the cause, or exclude the path. The next sync tries again.";
-    for (const [action, label, hint] of groupChoices) {
+    // Object.hasOwn: a path such as "constructor" must not match what every object inherits.
+    const pending = queued.get(group.mappingId);
+    const isQueued = (conflict) => Object.hasOwn(pending, conflict.path);
+    const choiceButton = (label, hint, disabled) => {
       const button = document.createElement("button");
       button.className = "text-button";
-      button.title = hint;
-      button.textContent = `${label} all`;
-      button.onclick = () => resolveConflicts(group.mappingId, group.items.map((c) => c.path), action);
+      button.textContent = label;
+      button.disabled = disabled;
+      button.title = disabled ? `Already queued, applied at the next sync. ${hint}` : hint;
+      return button;
+    };
+    // The bulk buttons leave queued rows alone, so they cannot replace a choice already made.
+    const open = group.items.filter((c) => !isQueued(c)).map((c) => c.path);
+    for (const [action, label, hint] of groupChoices) {
+      const button = choiceButton(`${label} all`, hint, !open.length);
+      button.onclick = () => resolveConflicts(group.mappingId, open, action);
       bulk.append(button);
     }
     if (!groupChoices.length) bulk.append(" ", acknowledge("Acknowledge all", group.items.map((c) => c.path)));
@@ -533,13 +546,14 @@ async function refresh() {
       const row = document.createElement("li");
       row.textContent = conflict.path + " ";
       for (const [action, label, hint] of groupChoices) {
-        const button = document.createElement("button");
-        button.className = "text-button";
-        button.title = hint;
-        button.textContent = label;
+        const button = choiceButton(label, hint, isQueued(conflict));
         button.setAttribute("aria-label", `${label} for ${conflict.path}`);
         button.onclick = () => resolveConflicts(conflict.mappingId, [conflict.path], action);
         row.append(button);
+      }
+      if (groupChoices.length && isQueued(conflict)) {
+        const chosen = choices.find(([action]) => action === pending[conflict.path])[1];
+        row.append(` Queued: ${chosen}, applied at the next sync`);
       }
       if (!groupChoices.length) {
         const button = acknowledge("Acknowledge", [conflict.path]);

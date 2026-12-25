@@ -77,6 +77,16 @@ func (Service) ResolveConflicts(mappingID string, paths []string, action string)
 	return err
 }
 
+// PendingResolutions returns the chosen action of each path that no sync has applied yet.
+func (Service) PendingResolutions(mappingID string) map[string]string {
+	decided := pendingResolutions(mappingID)
+	out := make(map[string]string, len(decided))
+	for p, d := range decided {
+		out[p] = d.action
+	}
+	return out
+}
+
 // ackPrefix starts the key in a mapping's state table that holds the acknowledged reason of one path.
 const ackPrefix = "ack:"
 
