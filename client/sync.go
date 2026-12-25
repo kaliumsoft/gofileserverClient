@@ -501,8 +501,9 @@ func (s *syncRun) transferred(ctx context.Context, rel, etag string, st fileStat
 	return s.settled(ctx, rel)
 }
 
-// listRemote walks the server tree into remote and remoteDirs, and saves the folder lists for the next quick run.
-func (s *syncRun) listRemote(ctx context.Context) error {
+// listRemote walks the server tree into remote and remoteDirs. It saves the folder lists as it goes, for the next quick run
+// and for a full run that continues this one if it is interrupted.
+func (s *syncRun) listRemote(ctx context.Context) (err error) {
 	foldersListed := 0
 	previous := -1
 	errCount := s.db.QueryRowContext(ctx, "SELECT value FROM state WHERE key='listed_files'").Scan(&previous)
@@ -523,15 +524,38 @@ func (s *syncRun) listRemote(ctx context.Context) error {
 			fmt.Fprintf(s.options.output, "\r%s · %s", s.m.RemoteLabel, text)
 		}
 	}
-	// A quick run takes a folder with an unchanged ETag from the list of an earlier run instead of asking the server.
-	var stored map[string]storedListing
-	if s.options.quick {
-		var e error
-		if stored, e = loadListings(ctx, s.db, s.m.ID); e != nil {
-			return e
+	// A quick run, and a full one that continues an interrupted one, take a folder with an unchanged ETag from the list of an
+	// earlier run instead of asking the server.
+	reuse := s.options.quick
+	if !reuse {
+		if reuse, err = startListing(ctx, s.db, s.m.ID); err != nil {
+			return err
 		}
 	}
-	found := map[string]storedListing{} // the lists to keep for the next quick run
+	stored := map[string]storedListing{} // what the database has
+	if reuse {
+		if stored, err = loadListings(ctx, s.db, s.m.ID); err != nil {
+			return err
+		}
+	}
+	found := map[string]storedListing{}   // the lists to keep
+	unsaved := map[string]storedListing{} // those of them that the database does not have yet
+	saved := time.Now()
+	save := func() error {
+		// Not canceled with the run: what was listed stays listed.
+		if err := saveListings(context.WithoutCancel(ctx), s.db, s.m.ID, nil, unsaved); err != nil {
+			return err
+		}
+		maps.Copy(stored, unsaved)
+		clear(unsaved)
+		saved = time.Now()
+		return nil
+	}
+	defer func() {
+		if e := save(); e != nil {
+			err = errors.Join(err, e)
+		}
+	}()
 	queue := []remoteFile{{URL: s.root}}
 	// accept takes the entries of one folder, from the server or from an earlier run.
 	accept := func(entries []remoteFile) error {
@@ -607,22 +631,31 @@ func (s *syncRun) listRemote(ctx context.Context) error {
 		// current.ETag is the one from the list of the parent. The folder's own answer has a different one.
 		if current.ETag != "" {
 			if entries, ok := encodeEntries(current.Rel, answer.entries); ok {
-				found[current.Rel] = storedListing{current.ETag, entries}
+				l := storedListing{current.ETag, entries}
+				found[current.Rel] = l
+				if stored[current.Rel] != l {
+					unsaved[current.Rel] = l
+				}
 			}
 		}
 		if err := accept(answer.entries); err != nil {
 			return err
 		}
-	}
-	if !s.options.quick {
-		var e error
-		if stored, e = loadListings(ctx, s.db, s.m.ID); e != nil {
-			return e
+		if len(unsaved) >= listingSaveFolders || time.Since(saved) >= listingSaveEvery {
+			if err := save(); err != nil {
+				return err
+			}
 		}
 	}
-	if err := saveListings(ctx, s.db, s.m.ID, stored, found); err != nil {
+	// The listing is complete: stale lists go, and the next full run starts over.
+	var done []storage.Statement
+	if !s.options.quick {
+		done = []storage.Statement{{SQL: "DELETE FROM state WHERE key='listing_started'"}}
+	}
+	if err := saveListings(ctx, s.db, s.m.ID, stored, found, done...); err != nil {
 		return err
 	}
+	clear(unsaved)
 	if _, err := s.db.ExecContext(ctx, "INSERT OR REPLACE INTO state(key,value) VALUES('listed_files',?)", len(s.remote)); err != nil {
 		return err
 	}
