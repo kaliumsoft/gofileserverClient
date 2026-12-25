@@ -507,6 +507,17 @@ async function refresh() {
     const bulk = document.createElement("div");
     // Paths that could not be synced are listed too, but there are no two versions to choose from.
     const groupChoices = group.reason.startsWith("not synced: ") ? [] : choices;
+    const acknowledge = (label, paths) => {
+      const button = document.createElement("button");
+      button.className = "text-button";
+      button.title = "Hide this message until the error changes. The next sync still tries again.";
+      button.textContent = label;
+      button.onclick = () => {
+        button.disabled = true;
+        acknowledgeProblems(group.mappingId, paths, group.reason);
+      };
+      return button;
+    };
     if (!groupChoices.length) bulk.textContent = "Nothing to choose here. Fix the cause, or exclude the path. The next sync tries again.";
     for (const [action, label, hint] of groupChoices) {
       const button = document.createElement("button");
@@ -516,6 +527,7 @@ async function refresh() {
       button.onclick = () => resolveConflicts(group.mappingId, group.items.map((c) => c.path), action);
       bulk.append(button);
     }
+    if (!groupChoices.length) bulk.append(" ", acknowledge("Acknowledge all", group.items.map((c) => c.path)));
     const files = document.createElement("ul");
     for (const conflict of group.items) {
       const row = document.createElement("li");
@@ -527,6 +539,11 @@ async function refresh() {
         button.textContent = label;
         button.setAttribute("aria-label", `${label} for ${conflict.path}`);
         button.onclick = () => resolveConflicts(conflict.mappingId, [conflict.path], action);
+        row.append(button);
+      }
+      if (!groupChoices.length) {
+        const button = acknowledge("Acknowledge", [conflict.path]);
+        button.setAttribute("aria-label", `Acknowledge ${conflict.path}`);
         row.append(button);
       }
       files.append(row);
@@ -891,6 +908,17 @@ async function resolveConflicts(mappingId, paths, action) {
   try {
     await call("ResolveConflicts", mappingId, paths, action);
     setStatus("Conflict decision queued.");
+  } catch (error) {
+    showError(error);
+  } finally {
+    await refresh();
+  }
+}
+
+async function acknowledgeProblems(mappingId, paths, reason) {
+  setStatus();
+  try {
+    await call("AcknowledgeProblems", mappingId, paths, reason);
   } catch (error) {
     showError(error);
   } finally {

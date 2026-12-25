@@ -363,10 +363,13 @@ func conflicts(ctx context.Context) ([]Conflict, error) {
 		if m.Error != "" {
 			continue // the other folders are still listed
 		}
-		var r [][]any
+		var r, acks [][]any
 		db, err := openMappingDB(ctx, m.ID)
 		if err == nil {
 			r, err = storage.QueryRows(ctx, db, "SELECT mapping_id,path,reason FROM conflicts ORDER BY path")
+			if err == nil {
+				acks, err = storage.QueryRows(ctx, db, "SELECT substr(key,?),value FROM state WHERE substr(key,1,?)=?", len(ackPrefix)+1, len(ackPrefix), ackPrefix)
+			}
 			db.Close()
 		}
 		if err != nil {
@@ -376,8 +379,15 @@ func conflicts(ctx context.Context) ([]Conflict, error) {
 			out = append(out, Conflict{m.ID, ".", notSyncedPrefix + "the list of conflicts cannot be read: " + err.Error()})
 			continue
 		}
+		acked := make(map[string]string, len(acks))
+		for _, v := range acks {
+			acked[v[0].(string)] = v[1].(string)
+		}
 		for _, v := range r {
-			out = append(out, Conflict{v[0].(string), v[1].(string), v[2].(string)})
+			c := Conflict{v[0].(string), v[1].(string), v[2].(string)}
+			if acked[c.Path] != c.Reason {
+				out = append(out, c)
+			}
 		}
 	}
 	return out, nil

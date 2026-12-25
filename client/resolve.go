@@ -77,6 +77,35 @@ func (Service) ResolveConflicts(mappingID string, paths []string, action string)
 	return err
 }
 
+// ackPrefix starts the key in a mapping's state table that holds the acknowledged reason of one path.
+const ackPrefix = "ack:"
+
+// AcknowledgeProblems hides the "not synced" messages of these paths for as long as their text is reason.
+// The next sync still tries the paths again.
+func (Service) AcknowledgeProblems(mappingID string, paths []string, reason string) error {
+	if mappingID == "" || len(paths) == 0 {
+		return errors.New("mapping ID and paths required")
+	}
+	// A conflict needs a decision, so it cannot be hidden.
+	if !strings.HasPrefix(reason, notSyncedPrefix) {
+		return errors.New("only paths that could not be synced can be acknowledged")
+	}
+	ctx := context.Background()
+	db, err := openMappingDB(ctx, mappingID)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	statements := make([]storage.Statement, 0, len(paths))
+	for _, p := range paths {
+		statements = append(statements, storage.Statement{
+			SQL:  "INSERT OR REPLACE INTO state(key,value) SELECT ?,reason FROM conflicts WHERE mapping_id=? AND path=? AND reason=?",
+			Args: []any{ackPrefix + p, mappingID, p, reason},
+		})
+	}
+	return storage.Transaction(ctx, db, statements)
+}
+
 func pendingResolutions(mappingID string) map[string]decision {
 	resolutionsMu.Lock()
 	defer resolutionsMu.Unlock()

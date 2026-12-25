@@ -1591,7 +1591,11 @@ func clearConflict(ctx context.Context, db *sql.DB, id, rel string) error {
 	if _, err := db.ExecContext(ctx, "DELETE FROM conflict_versions WHERE mapping_id=? AND path=?", id, rel); err != nil {
 		return err
 	}
-	_, err := db.ExecContext(ctx, "DELETE FROM conflicts WHERE mapping_id=? AND path=?", id, rel)
+	if _, err := db.ExecContext(ctx, "DELETE FROM conflicts WHERE mapping_id=? AND path=?", id, rel); err != nil {
+		return err
+	}
+	// A path that fails again after it synced is a new problem, so it is shown again.
+	_, err := db.ExecContext(ctx, "DELETE FROM state WHERE key=?", ackPrefix+rel)
 	return err
 }
 
@@ -1602,6 +1606,8 @@ func recordConflictAt(ctx context.Context, db *sql.DB, id, rel, reason, etag, ha
 	return storage.Transaction(ctx, db, []storage.Statement{
 		{SQL: "INSERT OR REPLACE INTO conflicts(mapping_id,path,reason) VALUES(?,?,?)", Args: []any{id, rel, reason}},
 		{SQL: "INSERT OR REPLACE INTO conflict_versions(mapping_id,path,etag,hash) VALUES(?,?,?,?)", Args: []any{id, rel, etag, hash}},
+		// An acknowledgement of another text is over, also if that text returns later.
+		{SQL: "DELETE FROM state WHERE key=? AND value<>?", Args: []any{ackPrefix + rel, reason}},
 	})
 }
 
