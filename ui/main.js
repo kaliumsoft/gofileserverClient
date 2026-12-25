@@ -6,6 +6,7 @@ document.addEventListener("click", () => {
   document.querySelectorAll(".mapping-menu").forEach((menu) => { menu.hidden = true; });
 });
 const call = (method, ...args) => mygo.call(`Service.${method}`, ...args);
+const el = (tag, className, textContent = "") => Object.assign(document.createElement(tag), { className, textContent });
 
 const accountForm = $("#account-form");
 let editing;
@@ -71,6 +72,7 @@ function editAccount(account) {
   cancelSignIn();
   editing = account;
   $("#account-details").open = Boolean(account);
+  $("#account-details > summary").textContent = account ? "Edit account" : "Add account";
   accountForm.reset();
   showPasswordFields(Boolean(account));
   accountForm.elements.password.required = !account;
@@ -182,6 +184,7 @@ showTab("activity");
 function editMapping(mapping) {
   editingMapping = mapping;
   $("#mapping-details").open = Boolean(mapping);
+  $("#mapping-details > summary").textContent = mapping ? "Edit sync folder" : "Add sync folder";
   mappingForm.reset();
   $("#mapping-error").textContent = "";
   $("#cancel-mapping").hidden = $("#mapping-note").hidden = !mapping;
@@ -297,7 +300,7 @@ async function refresh() {
     edit.textContent = "Edit";
     edit.onclick = () => editAccount(account);
     const remove = document.createElement("button");
-    remove.className = "text-button";
+    remove.className = "secondary danger";
     remove.textContent = "Remove";
     remove.onclick = () => {
       const dialog = $("#remove-account");
@@ -333,6 +336,11 @@ async function refresh() {
     row.append(name, actions);
     return row;
   }));
+  if (!accounts.length) $("#account-list").replaceChildren(el("p", "empty", "No accounts yet. Use “Add account” to connect a server."));
+  // Keep earlier search results: only the note is replaced.
+  if (!$("#search-results > div")) $("#search-results").replaceChildren(el("p", "empty", accounts.length
+    ? "No search yet. Type part of a name and press Search."
+    : "Search needs an account. Add one in Settings."));
   const rank = mapping => {
     const state = queue.jobs[mapping.id]?.state;
     if (state === "running" || state === "stopping") return -1;
@@ -386,7 +394,7 @@ async function refresh() {
       catch (error) { showError(error); }
     });
     const exclusions = document.createElement("button");
-    exclusions.className = "text-button job-rules";
+    exclusions.className = "secondary job-rules";
     exclusions.disabled = Boolean(broken);
     exclusions.title = broken || "Files and folders that never sync";
     exclusions.textContent = `Folder exclusions (${mapping.exclusions?.length ?? 0})`;
@@ -411,7 +419,7 @@ async function refresh() {
     if (position >= 0 && !activity) {
       for (const [label, delta] of [["Up", -1], ["Down", 1]]) {
         const move = document.createElement("button");
-        move.textContent = label;
+        move.textContent = "Move " + label.toLowerCase();
         move.className = "secondary";
         move.setAttribute("aria-label", `Move ${mapping.local} ${label.toLowerCase()}`);
         move.disabled = position + delta < 0 || position + delta >= queue.waiting.length;
@@ -450,6 +458,8 @@ async function refresh() {
       row.append(details, actions);
       return row;
     }
+    const state = broken ? "Error" : mapping.paused ? "Paused" : position >= 0 ? "Waiting" : busy ? "Syncing" : "";
+    if (state) details.prepend(el("span", broken ? "badge error" : "badge", state));
     // Editing waits for the running sync; Stop sync lets the user change it now.
     edit.disabled = busy || Boolean(broken);
     edit.title = broken || (busy ? "Can't edit while syncing" : "");
@@ -458,7 +468,7 @@ async function refresh() {
       // The other Remove button is in the edit form, which is disabled here.
       const remove = document.createElement("button");
       remove.type = "button";
-      remove.className = "secondary";
+      remove.className = "secondary danger";
       remove.textContent = "Remove";
       remove.setAttribute("aria-label", "Remove sync folder " + mapping.local);
       remove.onclick = () => confirmRemoveMapping(mapping);
@@ -474,7 +484,7 @@ async function refresh() {
       actions.append(stop);
     }
     const chooseFolders = document.createElement("button");
-    chooseFolders.className = "text-button";
+    chooseFolders.className = "secondary";
     chooseFolders.textContent = "Choose folders";
     chooseFolders.setAttribute("aria-label", "Choose folders to sync for " + mapping.local);
     chooseFolders.onclick = () => editFolderSelection(mapping);
@@ -489,7 +499,14 @@ async function refresh() {
   list.replaceChildren(...mappings.map((mapping) => buildRow(mapping, true)));
   const settingsList = $("#settings-mapping-list");
   settingsList.replaceChildren(...mappings.map((mapping) => buildRow(mapping, false)));
-  if (!mappings.length) list.textContent = settingsList.textContent = "No folders configured yet.";
+  if (!mappings.length) {
+    list.replaceChildren(el("p", "empty", accounts.length
+      ? "No sync folders yet. Add one in Settings."
+      : "No sync folders yet. Add an account in Settings first."));
+    settingsList.replaceChildren(el("p", "empty", accounts.length
+      ? "No sync folders yet. Use “Add sync folder”."
+      : "No sync folders yet. Add an account first, then a sync folder."));
+  }
   const conflictList = $("#conflict-list");
   const groups = new Map();
   for (const conflict of conflicts) {
@@ -503,16 +520,14 @@ async function refresh() {
     ["keep-both", "Keep both", "Keep the local file as a copy and download the server version."],
   ];
   conflictList.replaceChildren(...[...groups.values()].map((group) => {
-    const item = document.createElement("li");
-    const heading = document.createElement("div");
+    const item = el("li", "conflict-group");
     const owner = mappings.find((m) => m.id === group.mappingId);
-    heading.textContent = `${owner ? `${owner.remoteLabel} ⇄ ${owner.local}` : group.mappingId}: ${group.reason} (${group.items.length})`;
-    const bulk = document.createElement("div");
+    const bulk = el("div", "conflict-actions");
     // Paths that could not be synced are listed too, but there are no two versions to choose from.
     const groupChoices = group.reason.startsWith("not synced: ") ? [] : choices;
     const acknowledge = (label, paths) => {
       const button = document.createElement("button");
-      button.className = "text-button";
+      button.className = "secondary";
       button.title = "Hide this message until the error changes. The next sync still tries again.";
       button.textContent = label;
       button.onclick = () => {
@@ -521,13 +536,13 @@ async function refresh() {
       };
       return button;
     };
-    if (!groupChoices.length) bulk.textContent = "Nothing to choose here. Fix the cause, or exclude the path. The next sync tries again.";
+    if (!groupChoices.length) bulk.append(el("p", "hint", "Nothing to choose here. Fix the cause, or exclude the path. The next sync tries again."));
     // Object.hasOwn: a path such as "constructor" must not match what every object inherits.
     const pending = queued.get(group.mappingId);
     const isQueued = (conflict) => Object.hasOwn(pending, conflict.path);
     const choiceButton = (label, hint, disabled) => {
       const button = document.createElement("button");
-      button.className = "text-button";
+      button.className = "secondary";
       button.textContent = label;
       button.disabled = disabled;
       button.title = disabled ? `Already queued, applied at the next sync. ${hint}` : hint;
@@ -540,32 +555,38 @@ async function refresh() {
       button.onclick = () => resolveConflicts(group.mappingId, open, action);
       bulk.append(button);
     }
-    if (!groupChoices.length) bulk.append(" ", acknowledge("Acknowledge all", group.items.map((c) => c.path)));
+    if (!groupChoices.length) bulk.append(acknowledge("Acknowledge all", group.items.map((c) => c.path)));
     const files = document.createElement("ul");
     for (const conflict of group.items) {
       const row = document.createElement("li");
-      row.textContent = conflict.path + " ";
+      const buttons = el("div", "conflict-actions");
+      row.append(el("span", "conflict-path", conflict.path), buttons);
       for (const [action, label, hint] of groupChoices) {
         const button = choiceButton(label, hint, isQueued(conflict));
         button.setAttribute("aria-label", `${label} for ${conflict.path}`);
         button.onclick = () => resolveConflicts(conflict.mappingId, [conflict.path], action);
-        row.append(button);
+        buttons.append(button);
       }
       if (groupChoices.length && isQueued(conflict)) {
         const chosen = choices.find(([action]) => action === pending[conflict.path])[1];
-        row.append(` Queued: ${chosen}, applied at the next sync`);
+        row.append(el("span", "badge ok", `Queued: ${chosen}, applied at the next sync`));
       }
       if (!groupChoices.length) {
         const button = acknowledge("Acknowledge", [conflict.path]);
         button.setAttribute("aria-label", `Acknowledge ${conflict.path}`);
-        row.append(button);
+        buttons.append(button);
       }
       files.append(row);
     }
-    item.append(heading, bulk, files);
+    item.append(el("span", "badge warn", groupChoices.length ? "Needs your decision" : "Not synced"),
+      el("h3", "", owner ? `${owner.remoteLabel} ⇄ ${owner.local}` : group.mappingId),
+      el("p", "conflict-reason", `${group.reason} (${group.items.length})`), bulk, files);
     return item;
   }));
-  if (!conflicts.length) conflictList.textContent = "No conflicts.";
+  if (!conflicts.length) conflictList.replaceChildren(el("li", "empty", "No conflicts. Nothing to decide."));
+  const help = $("#conflict-help");
+  help.hidden = conflicts.every((c) => c.reason.startsWith("not synced: "));
+  help.replaceChildren(...choices.flatMap(([, label, hint]) => [el("dt", "", label), el("dd", "", hint)]));
 
   $("#pick-remote").disabled = accounts.length === 0;
   $("#mapping-submit").disabled = accounts.length === 0;
@@ -606,21 +627,23 @@ $("#search-form").onsubmit = (event) => {
   $("#search-results").replaceChildren(...Array.from($("#account-select").options, (account) => {
     const group = make("div");
     const status = make("p", { role: "status" });
+    const fail = (error) => { status.className = "has-error"; status.textContent = error.message; };
     const list = make("div", { className: "mapping-list" });
     const more = make("button", { type: "button", className: "secondary", textContent: "Show more", hidden: true });
     let cursor = 0;
     more.onclick = async () => {
       more.disabled = true;
       status.textContent = "Searching…";
+      status.className = "";
       try {
         const page = await call("Search", account.value, term, cursor);
         list.append(...page.hits.map(row));
         cursor = page.next;
         more.hidden = !cursor;
         const found = list.children.length;
-        status.textContent = found ? `${found}${cursor ? "+" : ""} found` : `Nothing found for “${term}”.`;
+        status.textContent = found ? `${found}${cursor ? "+" : ""} found` : `Nothing found for “${term}”. Try a shorter part of the name.`;
       } catch (error) {
-        status.textContent = error.message;
+        fail(error);
       } finally {
         more.disabled = false;
       }
@@ -628,12 +651,12 @@ $("#search-form").onsubmit = (event) => {
     const row = (hit) => {
       const item = make("article", { className: "mapping" });
       const details = make("div", { className: "mapping-details" });
-      const local = make("span", { textContent: hit.local ? "Local Path: " : "Only on the server" });
+      const local = make("span", { textContent: hit.local ? "Local Path: " : "Only on the server", className: hit.local ? "" : "badge" });
       if (hit.local) {
         const show = make("button", { type: "button", className: "text-button local-folder", title: "Show in file manager", textContent: hit.local });
         show.onclick = async () => {
           try { await call("ShowLocalFile", hit.local); }
-          catch (error) { status.textContent = error.message; }
+          catch (error) { fail(error); }
         };
         local.append(show);
       }
@@ -667,10 +690,11 @@ $("#pick-remote").onclick = () => {
     select.disabled = true;
     folders.replaceChildren();
     message.textContent = "Loading folders…";
+    message.className = "";
     try {
       const names = await call("RemoteFolders", account, path);
       if (request !== browseRequest || !browser.open) return;
-      message.textContent = names.length ? "Open a folder or select the current one." : "No subfolders.";
+      message.textContent = names.length ? "Open a folder or select the current one." : "No subfolders. Use this folder, or go up one level.";
       for (const name of names) {
         const button = document.createElement("button");
         button.className = "secondary";
@@ -684,7 +708,9 @@ $("#pick-remote").onclick = () => {
         browser.close();
       };
     } catch (error) {
-      if (request === browseRequest) message.textContent = String(error);
+      if (request !== browseRequest) return;
+      message.className = "load-error";
+      message.textContent = String(error);
     }
   }
 
@@ -815,7 +841,7 @@ function renderFolderTree() {
     row.append(toggle, label);
     return row;
   }));
-  if (!folderState.items.length) tree.textContent = "No subfolders.";
+  if (!folderState.items.length) tree.textContent = "No files or subfolders here. Nothing to choose.";
 }
 
 function folderDescendants(index) {
@@ -888,6 +914,7 @@ function askTrashExcluded(mapping, rels) {
     try {
       if (trash) await call("TrashExcludedFolders", mapping.id, rels);
       dialog.close();
+      $("#settings-status").classList.remove("has-error");
       $("#settings-status").textContent = trash ? "Unselected local folders moved to trash." : "Unselected local folders kept.";
     } catch (error) {
       $("#trash-excluded-error").textContent = String(error);
@@ -907,6 +934,7 @@ $("#folders-save").onclick = async () => {
     folderDialog.close();
     const excluded = nodes.filter((n) => !n.checked).length;
     const selected = nodes.length - excluded;
+    $("#settings-status").classList.remove("has-error");
     $("#settings-status").textContent = `Saved for ${folderState.mapping.local}: ${selected} folder${selected === 1 ? "" : "s"} selected, ${excluded} excluded. Applies on the next sync.`;
     if (localExcluded.length) askTrashExcluded(folderState.mapping, localExcluded);
   } catch (error) {
@@ -959,7 +987,10 @@ mygo.on("sync:update", update => {
     return;
   }
   if (update.state !== "queue") $("#background-status").textContent = update.message;
-  if (update.state === "trashed" || update.state === "error") $("#settings-status").textContent = update.message;
+  if (update.state === "trashed" || update.state === "error") {
+    $("#settings-status").textContent = update.message;
+    $("#settings-status").classList.toggle("has-error", update.state === "error");
+  }
   refresh().catch(showError);
 });
 
