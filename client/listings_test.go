@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -364,6 +365,62 @@ func TestStoredListingsKeepSpecialNames(t *testing.T) {
 		}
 	}
 	r.wantConflicts()
+}
+
+func TestListingKeepsRequestsBusy(t *testing.T) {
+	r := newRig(t)
+	for i := range 20 {
+		r.dav.put(fmt.Sprintf("d%02d/a", i), "a")
+	}
+	var mu sync.Mutex
+	active, most, others, held := 0, 0, 0, 0
+	four, rest := make(chan struct{}), make(chan struct{})
+	wait := func(c chan struct{}, what string) {
+		select {
+		case <-c:
+		case <-time.After(10 * time.Second):
+			t.Error(what)
+		}
+	}
+	r.dav.onRequest(func(_ http.ResponseWriter, q *http.Request, p string) bool {
+		if q.Method != "PROPFIND" || p == "" {
+			return false
+		}
+		mu.Lock()
+		active++
+		if active > most {
+			if most = active; most == listWorkers {
+				close(four)
+			}
+		}
+		hold := p != "d00" && held < listWorkers-1
+		if hold {
+			held++
+		}
+		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			defer mu.Unlock()
+			active--
+			if p != "d00" {
+				if others++; others == 19 {
+					close(rest)
+				}
+			}
+		}()
+		if p == "d00" {
+			wait(rest, "a slow folder holds up the others")
+		} else if hold {
+			wait(four, "fewer requests at once than workers")
+		}
+		return false
+	})
+	r.mustSync()
+	mu.Lock()
+	defer mu.Unlock()
+	if most != listWorkers {
+		t.Fatalf("%d requests at once, want %d", most, listWorkers)
+	}
 }
 
 // Random edits on both sides with few names, so that they collide, and a quick run after each round.

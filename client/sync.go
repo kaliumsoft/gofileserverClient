@@ -558,55 +558,60 @@ func (s *syncRun) listRemote(ctx context.Context) error {
 		return nil
 	}
 
-	for len(queue) > 0 {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
+	// The workers only ask the server: everything else stays on this goroutine.
+	ask, answers, stop := listPool(ctx, s.client, s.a, s.pwd, s.root)
+	defer stop()
+	asked := 0
+	for len(queue) > 0 || asked > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		// Folders from an earlier run need no request, so they take no place in the batch.
-		var batch []remoteFile
-		for len(queue) > 0 && len(batch) < listWorkers && ctx.Err() == nil {
+		listing()
+		if len(queue) > 0 && asked < listWorkers {
 			current := queue[0]
 			queue = queue[1:]
-			// The root is always listed: it has no ETag here.
+			// Folders from an earlier run need no request. The root is always listed: it has no ETag here.
 			if l, ok := stored[current.Rel]; ok && current.ETag != "" && l.etag == current.ETag {
 				if entries, ok := storedEntries(s.root, current.Rel, l.entries); ok {
 					found[current.Rel], s.fresh[current.Rel] = l, false
 					foldersListed++
-					listing()
 					if err := accept(entries); err != nil {
 						return err
 					}
 					continue
 				}
 			}
-			batch = append(batch, current)
+			ask <- current
+			asked++
+			continue
 		}
-		listing()
-		results, errs := listBatch(ctx, s.client, s.a, s.pwd, s.root, batch)
-		foldersListed += len(batch)
-		for i, current := range batch {
-			s.fresh[current.Rel] = errs[i] == nil
-			if errs[i] != nil {
-				if current.Rel == "" {
-					return errs[i]
-				}
-				// Without its list, nothing in this folder may look deleted.
-				if err := s.problem(ctx, current.Rel, errs[i]); err != nil {
-					return err
-				}
-				continue
+		answer := <-answers
+		asked--
+		// A request that failed because the run was canceled says nothing about its folder.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		current := answer.folder
+		foldersListed++
+		s.fresh[current.Rel] = answer.err == nil
+		if answer.err != nil {
+			if current.Rel == "" {
+				return answer.err
 			}
-			// current.ETag is the one from the list of the parent. The folder's own answer has a different one.
-			if current.ETag != "" {
-				if entries, ok := encodeEntries(current.Rel, results[i]); ok {
-					found[current.Rel] = storedListing{current.ETag, entries}
-				}
-			}
-			if err := accept(results[i]); err != nil {
+			// Without its list, nothing in this folder may look deleted.
+			if err := s.problem(ctx, current.Rel, answer.err); err != nil {
 				return err
 			}
+			continue
+		}
+		// current.ETag is the one from the list of the parent. The folder's own answer has a different one.
+		if current.ETag != "" {
+			if entries, ok := encodeEntries(current.Rel, answer.entries); ok {
+				found[current.Rel] = storedListing{current.ETag, entries}
+			}
+		}
+		if err := accept(answer.entries); err != nil {
+			return err
 		}
 	}
 	if !s.options.quick {
