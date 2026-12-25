@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// trayIcon is scripts/icon.png scaled down to 32x32.
+// trayIcon is the middle of scripts/KyroDrive-multi.png, scaled down to 32x32.
 //
 //go:embed tray_icon.png
 var trayIcon []byte
