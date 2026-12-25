@@ -38,6 +38,17 @@ type syncQueue struct {
 	waiting  []*syncJob
 	running  map[string]*syncJob
 	status   map[string]SyncUpdate
+	// These two have their own locks: run holds the queue lock while it plans a retry or stops a watch.
+	background struct {
+		sync.Mutex
+		ctx      context.Context // of the watchers and automatic syncs; nil while background sync never started
+		watching map[string]mappingWatch
+	}
+	backoff struct {
+		sync.Mutex
+		failures map[string]int
+		timers   map[string]*time.Timer // the pending retry of each folder
+	}
 }
 
 var desktop = syncQueue{parallel: true, running: make(map[string]*syncJob), status: make(map[string]SyncUpdate)}

@@ -27,9 +27,9 @@ func TestScheduleRetryBacksOff(t *testing.T) {
 func TestOneRetryTimerPerFolder(t *testing.T) {
 	const id = "timer-test"
 	pending := func() *time.Timer {
-		backoff.Lock()
-		defer backoff.Unlock()
-		return backoff.timers[id]
+		desktop.backoff.Lock()
+		defer desktop.backoff.Unlock()
+		return desktop.backoff.timers[id]
 	}
 	scheduleRetry(id)
 	first := pending()

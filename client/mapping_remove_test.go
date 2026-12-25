@@ -120,19 +120,19 @@ func TestRemoveMappingDuringASync(t *testing.T) {
 	})
 	// Watchers run only with a background context.
 	ctx, cancel := context.WithCancel(context.Background())
-	background.Lock()
-	background.ctx = ctx
-	background.Unlock()
+	desktop.background.Lock()
+	desktop.background.ctx = ctx
+	desktop.background.Unlock()
 	defer func() {
 		cancel()
-		background.Lock()
-		background.ctx = nil
-		background.Unlock()
+		desktop.background.Lock()
+		desktop.background.ctx = nil
+		desktop.background.Unlock()
 	}()
 	watching := func() bool {
-		background.Lock()
-		defer background.Unlock()
-		return background.watching[r.m.ID].cancel != nil
+		desktop.background.Lock()
+		defer desktop.background.Unlock()
+		return desktop.background.watching[r.m.ID].cancel != nil
 	}
 	watchMappingByID(r.m.ID)
 	if !watching() {
@@ -144,9 +144,9 @@ func TestRemoveMappingDuringASync(t *testing.T) {
 	scheduleRetry(r.m.ID)
 	r.check((Service{}).RemoveMapping(r.m.ID, false))
 	startMappingWatch(ctx, r.m) // as a run does that read the folder before it was removed
-	backoff.Lock()
-	retry := backoff.timers[r.m.ID] != nil
-	backoff.Unlock()
+	desktop.backoff.Lock()
+	retry := desktop.backoff.timers[r.m.ID] != nil
+	desktop.backoff.Unlock()
 	if watching() || retry {
 		t.Fatalf("watcher %v, retry %v", watching(), retry)
 	}
