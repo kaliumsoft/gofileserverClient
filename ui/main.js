@@ -327,19 +327,19 @@ async function refresh() {
     control.disabled = !accounts.length;
     control.title = accounts.length ? "" : "Add an account in Settings first";
   }
-  $("#account-list").replaceChildren(...accounts.map(account => {
-    const row = document.createElement("div");
-    row.className = "mapping";
-    const name = document.createElement("span");
-    name.textContent = accountName(account);
+  const accountHeading = (account) => {
+    const row = el("div", "account-heading");
+    const name = el("h4", "", accountName(account));
     const actions = document.createElement("div");
     const edit = document.createElement("button");
     edit.className = "secondary";
     edit.textContent = "Edit";
+    edit.setAttribute("aria-label", "Edit account " + name.textContent);
     edit.onclick = () => editAccount(account);
     const remove = document.createElement("button");
     remove.className = "secondary danger";
     remove.textContent = "Remove";
+    remove.setAttribute("aria-label", "Remove account " + name.textContent);
     remove.onclick = () => {
       const dialog = $("#remove-account");
       const confirm = $("#confirm-remove");
@@ -373,8 +373,7 @@ async function refresh() {
     actions.append(edit, remove);
     row.append(name, actions);
     return row;
-  }));
-  if (!accounts.length) $("#account-list").replaceChildren(el("p", "empty", "No accounts yet. Use “Add account” to connect a server."));
+  };
   // Keep earlier search results: only the note is replaced.
   if (!$("#search-results > div")) $("#search-results").replaceChildren(el("p", "empty", accounts.length
     ? "No search yet. Type part of a name and press Search."
@@ -423,7 +422,8 @@ async function refresh() {
     const [state, tone] = broken ? ["Error", "error"] : mapping.paused ? ["Paused"] : position >= 0 ? ["Waiting"] : busy ? ["Syncing"]
       : job?.state === "error" ? ["Error", "error"] : job?.state === "missing" ? ["Needs your decision", "warn"]
       : job?.state === "offline" ? ["Retrying", "warn"] : [""];
-    details.append(remote, localLine, ...(activity || state === "Error" ? [progress] : []));
+    // Settings groups the rows by account, so a waiting one needs its place in the queue.
+    details.append(remote, localLine, ...(activity || state === "Error" || position >= 0 ? [progress] : []));
     if (activity && undecided.some((c) => c.mappingId === mapping.id)) {
       const open = el("button", "text-button", "Open Conflicts to choose what to keep.");
       open.type = "button";
@@ -556,15 +556,23 @@ async function refresh() {
   };
   list.replaceChildren(...mappings.map((mapping) => buildRow(mapping, true)));
   const settingsList = $("#settings-mapping-list");
-  settingsList.replaceChildren(...mappings.map((mapping) => buildRow(mapping, false)));
+  const known = new Set(accounts.map((account) => account.id));
+  settingsList.replaceChildren(...accounts.map((account) => {
+    const own = mappings.filter((mapping) => mapping.accountId === account.id);
+    const group = el("section", "account-group");
+    const folders = el("div", "mapping-list");
+    folders.append(...(own.length ? own.map((mapping) => buildRow(mapping, false))
+      : [el("p", "empty", "No sync folders yet. Use “Add sync folder”.")]));
+    group.setAttribute("aria-label", accountName(account));
+    group.append(accountHeading(account), folders);
+    return group;
+  }), ...mappings.filter((mapping) => !known.has(mapping.accountId)).map((mapping) => buildRow(mapping, false)));
   if (!mappings.length) {
     list.replaceChildren(el("p", "empty", accounts.length
       ? "No sync folders yet. Add one in Settings."
       : "No sync folders yet. Add an account in Settings first."));
-    settingsList.replaceChildren(el("p", "empty", accounts.length
-      ? "No sync folders yet. Use “Add sync folder”."
-      : "No sync folders yet. Add an account first, then a sync folder."));
   }
+  if (!settingsList.children.length) settingsList.append(el("p", "empty", "No accounts yet. Use “Add account” to connect a server, then add a sync folder."));
   const conflictList = $("#conflict-list");
   const groups = new Map();
   for (const conflict of conflicts) {

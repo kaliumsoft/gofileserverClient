@@ -240,8 +240,13 @@ form > button { align-self: end; }
 .sync-settings select { width: auto; min-width: 200px; }
 .sync-settings input { width: 16px; height: 16px; accent-color: var(--primary); }
 .sync-settings p { margin: var(--s1) 0 var(--s2); font-size: 13px; color: var(--muted); }
-#account-list .mapping { align-items: center; }
-#account-list .mapping > div { display: flex; flex-wrap: wrap; gap: var(--s2); }
+/* An account and, indented below it, its sync folders. */
+#settings-mapping-list { gap: var(--s5); margin-top: var(--s5); }
+.account-group { min-width: 0; padding: 0; border: 0; }
+.account-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); margin-bottom: var(--s2); }
+.account-heading h4 { flex: 1 1 200px; min-width: 0; margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.account-heading > div { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.account-group > .mapping-list { margin: 0; padding-left: var(--s4); border-left: 2px solid var(--border); }
 
 .conflict-help { display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr); gap: var(--s2) var(--s4); margin: 0 0 var(--s4); font-size: 13px; }
 .conflict-help[hidden] { display: none; }
