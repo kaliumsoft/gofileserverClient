@@ -128,19 +128,32 @@ const listWorkers = 4
 // requestTimeout stops one stalled directory listing, or another request without a file, from blocking the whole run.
 const requestTimeout = 3 * time.Minute
 
-func listBatch(ctx context.Context, c *http.Client, a Account, pwd []byte, root string, batch []remoteFile) ([][]remoteFile, []error) {
-	results := make([][]remoteFile, len(batch))
-	errs := make([]error, len(batch))
+// folderList is the answer of the server for one folder.
+type folderList struct {
+	folder  remoteFile
+	entries []remoteFile
+	err     error
+}
+
+// listPool starts listWorkers goroutines that list the folders sent to ask. The caller has at most listWorkers folders
+// without an answer read, so neither side ever waits to send. stop cancels the requests and ends the goroutines.
+func listPool(ctx context.Context, c *http.Client, a Account, pwd []byte, root string) (ask chan<- remoteFile, answers <-chan folderList, stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	jobs, done := make(chan remoteFile, listWorkers), make(chan folderList, listWorkers)
 	var wg sync.WaitGroup
-	for i, folder := range batch {
-		wg.Add(1)
-		go func(i int, target string) {
-			defer wg.Done()
-			results[i], _, errs[i] = listFolder(ctx, c, a, pwd, root, target)
-		}(i, ensureSlash(folder.URL))
+	for range listWorkers {
+		wg.Go(func() {
+			for folder := range jobs {
+				entries, _, err := listFolder(ctx, c, a, pwd, root, ensureSlash(folder.URL))
+				done <- folderList{folder, entries, err}
+			}
+		})
 	}
-	wg.Wait()
-	return results, errs
+	return jobs, done, func() {
+		cancel()
+		close(jobs)
+		wg.Wait()
+	}
 }
 
 // listFolder returns what is directly inside the folder at target, with paths relative to root, and the folder's own ETag.

@@ -201,7 +201,7 @@ form > button { align-self: end; }
 .mapping-more { min-width: 40px; padding: 0 8px; font-size: 18px; line-height: 1; }
 .mapping-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; display: grid; gap: 6px; min-width: 170px; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
 .mapping-menu[hidden] { display: none; }
-.mapping-menu .menu-item { justify-self: stretch; text-align: left; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-weight: 500; text-decoration: none; }
+.mapping-menu .menu-item { justify-self: stretch; text-align: left; white-space: nowrap; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-weight: 500; text-decoration: none; }
 .mapping-menu .menu-item:hover:not(:disabled) { background: var(--primary-soft); }
 .sync-folder { min-width: 0; }
 .local-folder { justify-self: start; text-align: left; position: relative; min-height: 0; padding: 2px 0; max-width: 100%; overflow-wrap: anywhere; color: var(--text); }

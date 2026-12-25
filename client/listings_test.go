@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand"
@@ -16,6 +18,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -364,6 +368,229 @@ func TestStoredListingsKeepSpecialNames(t *testing.T) {
 		}
 	}
 	r.wantConflicts()
+}
+
+func TestListingKeepsRequestsBusy(t *testing.T) {
+	r := newRig(t)
+	for i := range 20 {
+		r.dav.put(fmt.Sprintf("d%02d/a", i), "a")
+	}
+	var mu sync.Mutex
+	active, most, others, held := 0, 0, 0, 0
+	four, rest := make(chan struct{}), make(chan struct{})
+	wait := func(c chan struct{}, what string) {
+		select {
+		case <-c:
+		case <-time.After(10 * time.Second):
+			t.Error(what)
+		}
+	}
+	r.dav.onRequest(func(_ http.ResponseWriter, q *http.Request, p string) bool {
+		if q.Method != "PROPFIND" || p == "" {
+			return false
+		}
+		mu.Lock()
+		active++
+		if active > most {
+			if most = active; most == listWorkers {
+				close(four)
+			}
+		}
+		hold := p != "d00" && held < listWorkers-1
+		if hold {
+			held++
+		}
+		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			defer mu.Unlock()
+			active--
+			if p != "d00" {
+				if others++; others == 19 {
+					close(rest)
+				}
+			}
+		}()
+		if p == "d00" {
+			wait(rest, "a slow folder holds up the others")
+		} else if hold {
+			wait(four, "fewer requests at once than workers")
+		}
+		return false
+	})
+	r.mustSync()
+	mu.Lock()
+	defer mu.Unlock()
+	if most != listWorkers {
+		t.Fatalf("%d requests at once, want %d", most, listWorkers)
+	}
+}
+
+// marker returns the start time of an unfinished full listing, "" if there is none.
+func (r *rig) marker() string {
+	r.Helper()
+	db, err := openMappingDB(r.Context(), r.m.ID)
+	r.check(err)
+	defer db.Close()
+	var value string
+	if err := db.QueryRow("SELECT value FROM state WHERE key='listing_started'").Scan(&value); !errors.Is(err, sql.ErrNoRows) {
+		r.check(err)
+	}
+	return value
+}
+
+// interrupt runs a full sync that loses the server when it asks for the folder at.
+func (r *rig) interrupt(at string) {
+	r.Helper()
+	r.dav.onRequest(func(w http.ResponseWriter, _ *http.Request, p string) bool {
+		if p == at {
+			dropConnection(w)
+			return true
+		}
+		return false
+	})
+	if _, err := r.sync(); err == nil {
+		r.Fatal("the sync went on")
+	}
+	if r.marker() == "" {
+		r.Fatal("no marker after an interrupted listing")
+	}
+	r.dav.onRequest(nil)
+}
+
+// chain is a rig whose folders are listed one after the other.
+func chain(t *testing.T) *rig {
+	r := newRig(t)
+	r.dav.put("a/b/f", "f")
+	r.dav.put("a/b/c/d/g", "g")
+	return r
+}
+
+func TestInterruptedListingResumes(t *testing.T) {
+	for _, how := range []string{"connection lost", "canceled"} {
+		t.Run(how, func(t *testing.T) {
+			r := chain(t)
+			if how == "canceled" {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				r.dav.onRequest(func(_ http.ResponseWriter, _ *http.Request, p string) bool {
+					if p == "a/b/c" {
+						cancel()
+					}
+					return false
+				})
+				if _, err := syncMappingWithOptions(ctx, r.m, r.a, syncOptions{}); err != context.Canceled {
+					t.Fatal(err)
+				}
+				r.wantConflicts()
+			} else {
+				r.interrupt("a/b/c")
+			}
+			r.dav.put("a/new", "new") // changes "a", not "a/b"
+			r.dav.onRequest(nil)
+			r.mustSync()
+			r.wantListings("", "", "a", "a/b/c", "a/b/c/d")
+			r.wantTree("a/ a/b/ a/b/c/ a/b/c/d/ a/b/c/d/g a/b/f a/new")
+			if got := r.marker(); got != "" {
+				t.Fatal("marker after a complete listing:", got)
+			}
+			r.dav.onRequest(nil)
+			r.mustSync()
+			r.wantListings("", "", "a", "a/b", "a/b/c", "a/b/c/d")
+		})
+	}
+}
+
+func TestResumedListingNeverDeletesFromAnOldList(t *testing.T) {
+	r := chain(t)
+	r.mustSync()
+	r.interrupt("a/b/c")
+	r.dav.node("a/b/f", "", nil, "") // no folder gets a new ETag
+	r.mustSync()
+	r.wantListings("", "", "a/b/c", "a/b/c/d")
+	if got := r.dav.requests(); len(got) != 0 || len(r.trashed) != 0 || r.read("a/b/f") != "f" {
+		t.Fatalf("sent %q, trashed %v", got, r.trashed)
+	}
+	r.dav.onRequest(nil)
+	r.mustSync()
+	r.wantListings("", "", "a", "a/b", "a/b/c", "a/b/c/d")
+	if !slices.Equal(r.trashed, []string{"f"}) || r.dav.read("a/b/f") != "<absent>" {
+		t.Fatalf("trashed %v", r.trashed)
+	}
+	r.wantConflicts()
+}
+
+func TestOldListingMarkerStartsOver(t *testing.T) {
+	for name, value := range map[string]any{
+		"old":     time.Now().Add(-25 * time.Hour).Unix(),
+		"future":  time.Now().Add(time.Hour).Unix(),
+		"garbage": "yesterday",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := chain(t)
+			r.interrupt("a/b/c")
+			db, err := openMappingDB(r.Context(), r.m.ID)
+			r.check(err)
+			_, err = db.Exec("UPDATE state SET value=? WHERE key='listing_started'", value)
+			r.check(err)
+			r.check(db.Close())
+			r.mustSync()
+			r.wantListings("", "", "a", "a/b", "a/b/c", "a/b/c/d")
+		})
+	}
+}
+
+func TestQuickRunBeforeAResume(t *testing.T) {
+	r := chain(t)
+	r.interrupt("a/b/c")
+	started := r.marker()
+	r.quickSync()
+	r.wantListings("", "", "a/b/c", "a/b/c/d")
+	if got := r.marker(); got != started {
+		t.Fatalf("a quick run changed the marker from %s to %q", started, got)
+	}
+	r.dav.put("a/b/c/new", "new")
+	r.dav.onRequest(nil)
+	r.mustSync()
+	r.wantListings("", "", "a", "a/b", "a/b/c")
+	if r.read("a/b/c/new") != "new" || r.marker() != "" {
+		t.Fatal("the resume did not complete")
+	}
+	r.quickSync()
+	if got := r.marker(); got != "" {
+		t.Fatal("a quick run set the marker:", got)
+	}
+}
+
+func TestListingIsSavedAsItGoes(t *testing.T) {
+	r := newRig(t)
+	r.dav.Lock()
+	for i := range listingSaveFolders + 100 {
+		r.dav.set(fmt.Sprintf("d%03d", i), &davNode{dir: true})
+	}
+	r.dav.Unlock()
+	var asked, saved atomic.Int64
+	r.dav.onRequest(func(_ http.ResponseWriter, q *http.Request, p string) bool {
+		// By now all but the requests of the other workers are answered.
+		if q.Method == "PROPFIND" && p != "" && asked.Add(1) == listingSaveFolders+listWorkers {
+			db, err := openMappingDB(context.Background(), r.m.ID)
+			if err != nil {
+				t.Error(err)
+				return false
+			}
+			defer db.Close()
+			stored, err := loadListings(context.Background(), db, r.m.ID)
+			if err != nil {
+				t.Error(err)
+			}
+			saved.Store(int64(len(stored)))
+		}
+		return false
+	})
+	r.mustSync()
+	if got := saved.Load(); got < listingSaveFolders {
+		t.Fatalf("%d lists saved during the listing", got)
+	}
 }
 
 // Random edits on both sides with few names, so that they collide, and a quick run after each round.

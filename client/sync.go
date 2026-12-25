@@ -501,8 +501,9 @@ func (s *syncRun) transferred(ctx context.Context, rel, etag string, st fileStat
 	return s.settled(ctx, rel)
 }
 
-// listRemote walks the server tree into remote and remoteDirs, and saves the folder lists for the next quick run.
-func (s *syncRun) listRemote(ctx context.Context) error {
+// listRemote walks the server tree into remote and remoteDirs. It saves the folder lists as it goes, for the next quick run
+// and for a full run that continues this one if it is interrupted.
+func (s *syncRun) listRemote(ctx context.Context) (err error) {
 	foldersListed := 0
 	previous := -1
 	errCount := s.db.QueryRowContext(ctx, "SELECT value FROM state WHERE key='listed_files'").Scan(&previous)
@@ -523,15 +524,38 @@ func (s *syncRun) listRemote(ctx context.Context) error {
 			fmt.Fprintf(s.options.output, "\r%s · %s", s.m.RemoteLabel, text)
 		}
 	}
-	// A quick run takes a folder with an unchanged ETag from the list of an earlier run instead of asking the server.
-	var stored map[string]storedListing
-	if s.options.quick {
-		var e error
-		if stored, e = loadListings(ctx, s.db, s.m.ID); e != nil {
-			return e
+	// A quick run, and a full one that continues an interrupted one, take a folder with an unchanged ETag from the list of an
+	// earlier run instead of asking the server.
+	reuse := s.options.quick
+	if !reuse {
+		if reuse, err = startListing(ctx, s.db, s.m.ID); err != nil {
+			return err
 		}
 	}
-	found := map[string]storedListing{} // the lists to keep for the next quick run
+	stored := map[string]storedListing{} // what the database has
+	if reuse {
+		if stored, err = loadListings(ctx, s.db, s.m.ID); err != nil {
+			return err
+		}
+	}
+	found := map[string]storedListing{}   // the lists to keep
+	unsaved := map[string]storedListing{} // those of them that the database does not have yet
+	saved := time.Now()
+	save := func() error {
+		// Not canceled with the run: what was listed stays listed.
+		if err := saveListings(context.WithoutCancel(ctx), s.db, s.m.ID, nil, unsaved); err != nil {
+			return err
+		}
+		maps.Copy(stored, unsaved)
+		clear(unsaved)
+		saved = time.Now()
+		return nil
+	}
+	defer func() {
+		if e := save(); e != nil {
+			err = errors.Join(err, e)
+		}
+	}()
 	queue := []remoteFile{{URL: s.root}}
 	// accept takes the entries of one folder, from the server or from an earlier run.
 	accept := func(entries []remoteFile) error {
@@ -558,66 +582,80 @@ func (s *syncRun) listRemote(ctx context.Context) error {
 		return nil
 	}
 
-	for len(queue) > 0 {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
+	// The workers only ask the server: everything else stays on this goroutine.
+	ask, answers, stop := listPool(ctx, s.client, s.a, s.pwd, s.root)
+	defer stop()
+	asked := 0
+	for len(queue) > 0 || asked > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		// Folders from an earlier run need no request, so they take no place in the batch.
-		var batch []remoteFile
-		for len(queue) > 0 && len(batch) < listWorkers && ctx.Err() == nil {
+		listing()
+		if len(queue) > 0 && asked < listWorkers {
 			current := queue[0]
 			queue = queue[1:]
-			// The root is always listed: it has no ETag here.
+			// Folders from an earlier run need no request. The root is always listed: it has no ETag here.
 			if l, ok := stored[current.Rel]; ok && current.ETag != "" && l.etag == current.ETag {
 				if entries, ok := storedEntries(s.root, current.Rel, l.entries); ok {
 					found[current.Rel], s.fresh[current.Rel] = l, false
 					foldersListed++
-					listing()
 					if err := accept(entries); err != nil {
 						return err
 					}
 					continue
 				}
 			}
-			batch = append(batch, current)
+			ask <- current
+			asked++
+			continue
 		}
-		listing()
-		results, errs := listBatch(ctx, s.client, s.a, s.pwd, s.root, batch)
-		foldersListed += len(batch)
-		for i, current := range batch {
-			s.fresh[current.Rel] = errs[i] == nil
-			if errs[i] != nil {
-				if current.Rel == "" {
-					return errs[i]
-				}
-				// Without its list, nothing in this folder may look deleted.
-				if err := s.problem(ctx, current.Rel, errs[i]); err != nil {
-					return err
-				}
-				continue
+		answer := <-answers
+		asked--
+		// A request that failed because the run was canceled says nothing about its folder.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		current := answer.folder
+		foldersListed++
+		s.fresh[current.Rel] = answer.err == nil
+		if answer.err != nil {
+			if current.Rel == "" {
+				return answer.err
 			}
-			// current.ETag is the one from the list of the parent. The folder's own answer has a different one.
-			if current.ETag != "" {
-				if entries, ok := encodeEntries(current.Rel, results[i]); ok {
-					found[current.Rel] = storedListing{current.ETag, entries}
+			// Without its list, nothing in this folder may look deleted.
+			if err := s.problem(ctx, current.Rel, answer.err); err != nil {
+				return err
+			}
+			continue
+		}
+		// current.ETag is the one from the list of the parent. The folder's own answer has a different one.
+		if current.ETag != "" {
+			if entries, ok := encodeEntries(current.Rel, answer.entries); ok {
+				l := storedListing{current.ETag, entries}
+				found[current.Rel] = l
+				if stored[current.Rel] != l {
+					unsaved[current.Rel] = l
 				}
 			}
-			if err := accept(results[i]); err != nil {
+		}
+		if err := accept(answer.entries); err != nil {
+			return err
+		}
+		if len(unsaved) >= listingSaveFolders || time.Since(saved) >= listingSaveEvery {
+			if err := save(); err != nil {
 				return err
 			}
 		}
 	}
+	// The listing is complete: stale lists go, and the next full run starts over.
+	var done []storage.Statement
 	if !s.options.quick {
-		var e error
-		if stored, e = loadListings(ctx, s.db, s.m.ID); e != nil {
-			return e
-		}
+		done = []storage.Statement{{SQL: "DELETE FROM state WHERE key='listing_started'"}}
 	}
-	if err := saveListings(ctx, s.db, s.m.ID, stored, found); err != nil {
+	if err := saveListings(ctx, s.db, s.m.ID, stored, found, done...); err != nil {
 		return err
 	}
+	clear(unsaved)
 	if _, err := s.db.ExecContext(ctx, "INSERT OR REPLACE INTO state(key,value) VALUES('listed_files',?)", len(s.remote)); err != nil {
 		return err
 	}

@@ -387,7 +387,7 @@ async function refresh() {
   mappings.sort((a, b) => rank(a) - rank(b));
   const list = $("#mapping-list");
   // Live progress belongs to Sync activity only; folder rows show controls.
-  // Activity rows: progress plus Sync and Pause only. Settings rows: folder changes.
+  // Activity rows: progress and Sync, the rest in the ⋯ menu. Settings rows: folder changes.
   const buildRow = (mapping, activity) => {
     const row = document.createElement("article");
     row.className = "mapping";
@@ -448,7 +448,8 @@ async function refresh() {
       catch (error) { showError(error); }
     });
     const exclusions = document.createElement("button");
-    exclusions.className = "secondary job-rules";
+    exclusions.type = "button";
+    exclusions.className = activity ? "menu-item" : "secondary job-rules";
     exclusions.disabled = Boolean(broken);
     exclusions.title = broken || "Files and folders that never sync";
     exclusions.textContent = `Folder exclusions (${mapping.exclusions?.length ?? 0})`;
@@ -466,10 +467,25 @@ async function refresh() {
     sync.setAttribute("aria-label", `${sync.textContent} ${mapping.local}`);
     sync.onclick = () => missing ? reviewMissing(mapping) : queueAction(busy ? "StopSync" : "SyncFolder", mapping.id);
     const edit = document.createElement("button");
-    edit.className = "secondary";
+    edit.type = "button";
+    edit.className = activity ? "menu-item" : "secondary";
     edit.textContent = "Edit";
     edit.setAttribute("aria-label", "Edit mapping for " + mapping.local);
-    edit.onclick = () => editMapping(mapping);
+    edit.onclick = () => {
+      if (activity) showTab("settings"); // the form is there
+      editMapping(mapping);
+    };
+    // Editing waits for the running sync; Stop sync lets the user change it now.
+    edit.disabled = busy || Boolean(broken);
+    edit.title = broken || (busy ? "Can't edit while syncing. Stop the sync first." : "");
+    const chooseFolders = document.createElement("button");
+    chooseFolders.type = "button";
+    chooseFolders.className = activity ? "menu-item" : "secondary";
+    chooseFolders.textContent = "Choose folders";
+    chooseFolders.setAttribute("aria-label", "Choose folders to sync for " + mapping.local);
+    chooseFolders.onclick = () => editFolderSelection(mapping);
+    chooseFolders.disabled = Boolean(broken);
+    chooseFolders.title = broken;
     if (position >= 0 && !activity) {
       for (const [label, delta] of [["Up", -1], ["Down", 1]]) {
         const move = document.createElement("button");
@@ -506,15 +522,12 @@ async function refresh() {
       openFolder.className = "menu-item";
       openFolder.textContent = "Open folder";
       openFolder.onclick = local.onclick;
-      menu.append(pause, openFolder);
+      menu.append(pause, openFolder, edit, chooseFolders, exclusions);
       wrap.append(more, menu);
       actions.append(sync, wrap);
       row.append(details, actions);
       return row;
     }
-    // Editing waits for the running sync; Stop sync lets the user change it now.
-    edit.disabled = busy || Boolean(broken);
-    edit.title = broken || (busy ? "Can't edit while syncing" : "");
     actions.append(edit);
     if (broken) {
       // The other Remove button is in the edit form, which is disabled here.
@@ -535,13 +548,6 @@ async function refresh() {
       stop.onclick = () => queueAction("StopSync", mapping.id);
       actions.append(stop);
     }
-    const chooseFolders = document.createElement("button");
-    chooseFolders.className = "secondary";
-    chooseFolders.textContent = "Choose folders";
-    chooseFolders.setAttribute("aria-label", "Choose folders to sync for " + mapping.local);
-    chooseFolders.onclick = () => editFolderSelection(mapping);
-    chooseFolders.disabled = Boolean(broken);
-    chooseFolders.title = broken;
     const ruleActions = document.createElement("div");
     ruleActions.className = "job-rules-actions";
     ruleActions.append(chooseFolders, exclusions);

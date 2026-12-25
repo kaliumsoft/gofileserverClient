@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"gofileserverclient/storage"
@@ -22,6 +25,35 @@ type listedEntry struct {
 	Dir      bool   `json:"d,omitempty"`
 	Size     int64  `json:"s"`
 	Checksum string `json:"c,omitempty"`
+}
+
+const (
+	// An interrupted full listing is continued only this long after its start.
+	listingResumeWindow = 24 * time.Hour
+	// A listing saves its new lists after this many folders or this much time.
+	listingSaveFolders = 500
+	listingSaveEvery   = 10 * time.Second
+)
+
+// startListing reports whether a full listing continues an interrupted one. If not, it drops the stored lists and notes the
+// start under listing_started, which stays until a full listing completes.
+// Invariant: while listing_started is set, every stored list was read from the server after that time, because the table was
+// emptied when it was set. So a list can be reused under an unchanged ETag, also after quick runs in between.
+func startListing(ctx context.Context, db *sql.DB, id string) (bool, error) {
+	var value string
+	err := db.QueryRowContext(ctx, "SELECT value FROM state WHERE key='listing_started'").Scan(&value)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if started, err := strconv.ParseInt(value, 10, 64); err == nil {
+		if age := time.Since(time.Unix(started, 0)); age >= 0 && age < listingResumeWindow {
+			return true, nil
+		}
+	}
+	return false, storage.Transaction(ctx, db, []storage.Statement{
+		{SQL: "DELETE FROM listings WHERE mapping_id=?", Args: []any{id}},
+		{SQL: "INSERT OR REPLACE INTO state(key,value) VALUES('listing_started',?)", Args: []any{time.Now().Unix()}},
+	})
 }
 
 // encodeEntries packs the list of the folder rel. ok is false for a list that would not come back unchanged.
@@ -70,9 +102,10 @@ func loadListings(ctx context.Context, db *sql.DB, id string) (map[string]stored
 	return out, err
 }
 
-// saveListings replaces the stored folder lists with found, and writes only what differs.
-func saveListings(ctx context.Context, db *sql.DB, id string, stored, found map[string]storedListing) error {
-	var changes []storage.Statement
+// saveListings replaces the stored folder lists with found, and writes only what differs. also runs in the same transaction.
+// With stored nil, it adds found and removes nothing.
+func saveListings(ctx context.Context, db *sql.DB, id string, stored, found map[string]storedListing, also ...storage.Statement) error {
+	changes := also
 	for rel, l := range found {
 		if stored[rel] != l {
 			changes = append(changes, storage.Statement{SQL: "INSERT OR REPLACE INTO listings(mapping_id,path,etag,entries) VALUES(?,?,?,?)", Args: []any{id, rel, l.etag, l.entries}})

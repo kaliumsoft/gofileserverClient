@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/protocol"
 )
 
 type Service struct{}
@@ -139,7 +140,7 @@ func Run(web fs.FS) {
 	if !separate && !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
-	if err := mygo.Protocol.Handle("gfsync", mygo.FileServer(web)); err != nil {
+	if err := protocol.Handle("gfsync", protocol.FileServer(web)); err != nil {
 		log.Fatal(err)
 	}
 	parallel, err := loadParallel()
