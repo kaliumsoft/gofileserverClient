@@ -23,12 +23,19 @@ type syncJob struct {
 	againQuick    bool // and only it asked for the run after this one
 }
 
+// finishedRun is what the file watcher needs to know about the last run of a folder.
+type finishedRun struct {
+	ended   time.Time
+	changed bool // it transferred or deleted something
+}
+
 type QueueState struct {
 	Parallel bool                  `json:"parallel"`
 	CPULevel string                `json:"cpuLevel"`
 	Waiting  []string              `json:"waiting"`
 	Jobs     map[string]SyncUpdate `json:"jobs"`
-	Watchers map[string]string     `json:"watchers"` // progress of the watchers that still read their folder
+	Watchers map[string]string     `json:"watchers"` // status line of the watchers that still read their folder or wait to check it
+	Planned  map[string]bool       `json:"planned"`  // folders with changes that a delayed sync will look at
 }
 
 type syncQueue struct {
@@ -38,6 +45,7 @@ type syncQueue struct {
 	cpuLevel string
 	waiting  []*syncJob
 	running  map[string]*syncJob
+	finished map[string]finishedRun // the last run of each folder
 	status   map[string]SyncUpdate
 	// These two have their own locks: run holds the queue lock while it plans a retry or stops a watch.
 	background struct {
@@ -83,7 +91,7 @@ func (Service) SetTrayHide(enabled bool) error {
 func (Service) Queue() QueueState {
 	desktop.Lock()
 	defer desktop.Unlock()
-	state := QueueState{Parallel: desktop.parallel, CPULevel: desktop.cpuLevel, Waiting: []string{}, Jobs: make(map[string]SyncUpdate), Watchers: map[string]string{}}
+	state := QueueState{Parallel: desktop.parallel, CPULevel: desktop.cpuLevel, Waiting: []string{}, Jobs: make(map[string]SyncUpdate), Watchers: map[string]string{}, Planned: map[string]bool{}}
 	for _, job := range desktop.waiting {
 		state.Waiting = append(state.Waiting, job.mapping.ID)
 	}
@@ -95,6 +103,9 @@ func (Service) Queue() QueueState {
 	for id, watch := range desktop.background.watching {
 		if text := watch.progress(); text != "" {
 			state.Watchers[id] = text
+		}
+		if watch.planned.Load() != 0 {
+			state.Planned[id] = true
 		}
 	}
 	return state
@@ -219,6 +230,7 @@ func (q *syncQueue) dispatch() {
 		id := job.mapping.ID
 		q.running[id] = job
 		q.status[id] = SyncUpdate{id, "running", "Preparing sync…"}
+		q.dropPlan(id)
 		go q.run(ctx, job)
 	}
 	emitSyncUpdate(SyncUpdate{State: "queue"})
@@ -241,7 +253,8 @@ func (q *syncQueue) run(ctx context.Context, job *syncJob) {
 		q.status[id] = SyncUpdate{id, "running", detail}
 		emitSyncUpdate(SyncUpdate{id, "progress", detail})
 	}
-	msg, err := syncMappingWithOptions(ctx, job.mapping, job.account, syncOptions{activity: activity, missingAction: job.missingAction, quick: job.quick})
+	changed := false
+	msg, err := syncMappingWithOptions(ctx, job.mapping, job.account, syncOptions{activity: activity, missingAction: job.missingAction, quick: job.quick, changed: &changed})
 	q.Lock()
 	state := "done"
 	if ctx.Err() != nil {
@@ -267,6 +280,10 @@ func (q *syncQueue) run(ctx context.Context, job *syncJob) {
 	}
 	job.cancel()
 	delete(q.running, id)
+	if q.finished == nil {
+		q.finished = map[string]finishedRun{}
+	}
+	q.finished[id] = finishedRun{time.Now(), changed}
 	q.status[id] = SyncUpdate{id, state, msg}
 	// Offline folders have their own retry, and missing ones wait for an answer.
 	if job.again && state != "offline" && state != "missing" {
@@ -279,6 +296,13 @@ func (q *syncQueue) run(ctx context.Context, job *syncJob) {
 	if state == "stopped" || state == "done" {
 		watchMappingByID(id)
 	}
+}
+
+// lastRun reports whether a run of folder id is going on, and what the last finished one did.
+func (q *syncQueue) lastRun(id string) (running bool, last finishedRun) {
+	q.Lock()
+	defer q.Unlock()
+	return q.running[id] != nil, q.finished[id]
 }
 
 // StopSync is the user's Stop: it cancels the run or queued job of one folder ("" for all)

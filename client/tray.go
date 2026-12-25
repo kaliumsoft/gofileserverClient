@@ -206,9 +206,14 @@ func startTray(win *mygo.Window) {
 	})})
 	if err != nil {
 		log.Print("no tray icon: ", err)
+		if !win.IsVisible() {
+			win.Show() // started hidden: nothing else would open it
+		}
 		return
 	}
 	c.setStatus, c.setTip = status.SetLabel, tray.SetToolTip
+	// MyGo reports no double click. Windows sends each of its two clicks, and the second one changes nothing.
+	tray.OnClick(open)
 	// Only reported here: each close or minimize asks again, as a panel can start or stop later.
 	if !trayHostAvailable() {
 		log.Print("no tray host: the window will not hide to the tray")

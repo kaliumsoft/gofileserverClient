@@ -16,32 +16,46 @@ import (
 type mappingWatch struct {
 	ctx    context.Context
 	cancel context.CancelFunc
-	read   *atomic.Int64 // files and folders read so far; -1 once the watcher is ready or has failed
-	known  *atomic.Int64 // files and folders that the last syncs left there; 0 when not known
+	read   *atomic.Int64 // folders read so far; -1 once the watcher is ready or has failed
+	known  *atomic.Int64 // folders that the last syncs left there; 0 when not known
+	// planned is when the delayed quick sync is due, in Unix nanoseconds. 0: none. duringRun: decided when the run ends.
+	planned *atomic.Int64
 }
 
-// progress says how far a watcher is that still reads its folder, and "" for the others.
+const duringRun = -1
+
+// plan sets the delayed quick sync, or drops it with 0, and tells the UI.
+func (w mappingWatch) plan(id string, at int64) {
+	if w.planned.Swap(at) != at {
+		emitSyncUpdate(SyncUpdate{MappingID: id, State: "watching"})
+	}
+}
+
+// progress is the status line of a watcher that still reads its folder or waits to check it, and "" for the others.
 func (w mappingWatch) progress() string {
 	n := w.read.Load()
 	if n < 0 {
+		if at := w.planned.Load(); at > 0 {
+			return "Changes seen during the last sync. Checking again at " + time.Unix(0, at).Format("15:04:05")
+		}
 		return ""
 	}
 	count := fmt.Sprint(n)
-	// Excluded files are read but not known, so there can be more than expected.
+	// Excluded folders are read but not known, so there can be more than expected.
 	if known := w.known.Load(); known >= n {
 		count = fmt.Sprintf("%d of about %d", n, known)
 	}
-	return "Reading the local folder to watch it for changes · " + count + " files and folders"
+	return "Reading the local folder to watch it for changes · " + count + " folders"
 }
 
-// knownEntries counts the files and folders in the sync history of a folder. It is only for display, so 0 stands for an error too.
+// knownEntries counts the folders in the sync history of a folder. It is only for display, so 0 stands for an error too.
 func knownEntries(ctx context.Context, id string) (n int64) {
 	db, err := openMappingDB(ctx, id)
 	if err != nil {
 		return 0
 	}
 	defer db.Close()
-	if err := db.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM baseline WHERE mapping_id=?)+(SELECT COUNT(*) FROM folders WHERE mapping_id=?)", id, id).Scan(&n); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM folders WHERE mapping_id=?", id).Scan(&n); err != nil {
 		return 0
 	}
 	return n
@@ -134,6 +148,10 @@ func watchMappingByID(id string) {
 // watchFiles is a variable so tests can make it slow.
 var watchFiles = mygo.WatchFiles
 
+// localRetryDelay is how long the first quick sync waits after a change that may be the sync's own writing.
+// A variable so tests can shorten it.
+var localRetryDelay = 10 * time.Second
+
 func startMappingWatch(ctx context.Context, m Mapping) {
 	if m.Paused || m.Error != "" {
 		return
@@ -148,7 +166,7 @@ func startMappingWatch(ctx context.Context, m Mapping) {
 	if desktop.background.watching == nil {
 		desktop.background.watching = map[string]mappingWatch{}
 	}
-	watch := mappingWatch{ctx, cancel, new(atomic.Int64), new(atomic.Int64)}
+	watch := mappingWatch{ctx, cancel, new(atomic.Int64), new(atomic.Int64), new(atomic.Int64)}
 	desktop.background.watching[m.ID] = watch
 	desktop.background.Unlock()
 	if err := os.MkdirAll(m.Local, 0700); err != nil {
@@ -161,14 +179,16 @@ func startMappingWatch(ctx context.Context, m Mapping) {
 		Recursive: true,
 		Debounce:  750 * time.Millisecond,
 		// The default of 8192 is for systems that need a handle per file; Linux, Windows and macOS do not.
-		// shortcut: about 200 bytes of memory per file, and above this number only the hourly check runs; upgrade to HintsOnly.
+		// It counts folders; above this number only the hourly check runs. The polling fallback counts files too.
 		MaxEntries: 1 << 20,
-		// Asked about everything the watcher finds, so it can count too.
-		Ignore: func(p string, _ bool) bool {
+		// Folders only, and no file is read: an event only starts a quick sync, so what changed does not matter.
+		HintsOnly: true,
+		// Asked about the folders the watcher finds (and the files when it polls), so it can count the folders too.
+		Ignore: func(p string, isDir bool) bool {
 			if ctx.Err() != nil {
 				return true // stopped: skip the rest
 			}
-			if watch.read.Load() >= 0 {
+			if isDir && watch.read.Load() >= 0 {
 				watch.read.Add(1)
 				if time.Since(last) >= 500*time.Millisecond {
 					last = time.Now()
@@ -178,12 +198,15 @@ func startMappingWatch(ctx context.Context, m Mapping) {
 			return isTempName(p) // the sync's own partial downloads must not wake it again
 		},
 	}
-	// In the background: the watcher reads the whole folder before it is ready, which takes minutes for a big one.
+	retryFirst := localRetryDelay
+	// In the background: the watcher lists every folder before it is ready (the polling fallback reads every file),
+	// which takes a while for a big one.
 	go func() {
 		defer stopCurrentWatch(m.ID, ctx)
 		watch.known.Store(knownEntries(ctx, m.ID))
 		w, err := watchFiles(ctx, m.Local, options)
 		if err != nil && ctx.Err() == nil {
+			options.HintsOnly = false // MyGo cannot do both
 			options.Poll = true
 			options.PollInterval = 30 * time.Second
 			watch.read.Store(0)
@@ -204,19 +227,64 @@ func startMappingWatch(ctx context.Context, m Mapping) {
 			}
 		}
 		quickSync() // for what changed after a sync looked and before the watcher was ready
+		// A hint does not name the file, so the sync's own writing looks like an edit. A hint that comes during a run or
+		// right after it starts a quick sync only later: retryFirst after a run that transferred or deleted something,
+		// and twice as long each time after one that did nothing, as a failing download must not repeat at once.
+		var delay time.Duration // the last one; 0 after a hint that cannot be the sync's own writing
 		for {
-			events, err := w.Next(ctx)
-			if err != nil {
+			wait, stop := ctx, context.CancelFunc(func() {})
+			switch at := watch.planned.Load(); {
+			case at == duringRun:
+				wait, stop = context.WithTimeout(ctx, 200*time.Millisecond) // to see the run end
+			case at > 0:
+				wait, stop = context.WithDeadline(ctx, time.Unix(0, at))
+			}
+			events, err := w.Next(wait)
+			stop()
+			expired := errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
+			if err != nil && !expired {
 				if !errors.Is(err, context.Canceled) {
 					emitSyncUpdate(SyncUpdate{m.ID, "watch-error", "Local watcher stopped; hourly checks remain active: " + err.Error()})
 				}
 				return
 			}
-			if len(events) > 0 {
+			at := watch.planned.Load() // 0 too when a run started meanwhile: it sees the changes
+			if len(events) == 0 && at == 0 {
+				continue
+			}
+			running, last := desktop.lastRun(m.ID)
+			switch {
+			case len(events) > 0 && !running && time.Since(last.ended) >= 2*time.Second:
+				delay = 0
+				watch.plan(m.ID, 0)
 				quickSync()
+			case expired && at > 0:
+				watch.plan(m.ID, 0)
+				quickSync()
+			case running:
+				if at == 0 {
+					watch.plan(m.ID, duringRun)
+				}
+			case at <= 0:
+				if last.changed || delay == 0 {
+					delay = retryFirst
+				} else {
+					delay = min(2*delay, 15*time.Minute)
+				}
+				watch.plan(m.ID, time.Now().Add(delay).UnixNano())
 			}
 		}
 	}()
+}
+
+// dropPlan forgets the delayed quick sync of a folder.
+func (q *syncQueue) dropPlan(id string) {
+	q.background.Lock()
+	watch, ok := q.background.watching[id]
+	q.background.Unlock()
+	if ok {
+		watch.plan(id, 0)
+	}
 }
 
 // stopWatch ends the automatic syncs of a folder: its watch and its pending retry.
@@ -232,6 +300,7 @@ func stopCurrentWatch(id string, ctx context.Context) {
 	if watch.cancel != nil && (ctx == nil || watch.ctx == ctx) {
 		watch.cancel()
 		delete(desktop.background.watching, id)
+		watch.plan(id, 0)
 	}
 }
 

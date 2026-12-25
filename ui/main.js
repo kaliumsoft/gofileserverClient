@@ -194,6 +194,7 @@ function showTab(name) {
     $("#panel-" + tab.dataset.tab).hidden = !on;
   }
   if (name === "about") showServerVersions();
+  if (name === "settings") loadStartAtLogin();
 }
 document.querySelectorAll(".tab").forEach((tab) => { tab.onclick = () => showTab(tab.dataset.tab); });
 showTab("activity");
@@ -437,13 +438,15 @@ async function refresh() {
     // Both lists use the same word for the same state.
     const [state, tone] = broken ? ["Error", "error"] : mapping.paused ? ["Paused"] : position >= 0 ? ["Waiting"] : busy ? ["Syncing"]
       : job?.state === "error" ? ["Error", "error"] : job?.state === "missing" ? ["Needs your decision", "warn"]
-      : job?.state === "offline" ? ["Retrying", "warn"] : job?.state === "checking" ? ["Checking"] : [""];
+      : job?.state === "offline" ? ["Retrying", "warn"] : job?.state === "checking" ? ["Checking"]
+      : job?.state === "done" && queue.planned?.[mapping.id] ? ["Changes waiting"] : [""];
     // Settings groups the rows by account, so a waiting one needs its place in the queue.
     details.append(remote, localLine, ...(activity || state === "Error" || position >= 0 ? [progress] : []));
     if (activity && queue.watchers[mapping.id]) {
       const watcher = el("span", "hint", queue.watchers[mapping.id]);
       watcher.id = "watcher-" + mapping.id;
-      watcher.title = "Syncs run meanwhile. Until this ends, new local changes wait for the next sync.";
+      watcher.title = queue.planned?.[mapping.id] ? "The folder changed while it synced, so these changes may not be on the server yet."
+        : "Syncs run meanwhile. Until this ends, new local changes wait for the next sync.";
       progress.before(watcher);
     }
     if (activity && undecided.some((c) => c.mappingId === mapping.id)) {
@@ -865,6 +868,21 @@ $("#sync-now").onclick = () => queueAction("SyncNow");
 $("#stop-all").onclick = () => queueAction("StopSync", "");
 $("#parallel").onchange = event => queueAction("SetParallel", event.target.checked);
 $("#cpu-level").onchange = event => queueAction("SetCPULevel", event.target.value);
+// The system keeps this one and can turn it off, so the Settings tab reads it again.
+function loadStartAtLogin() {
+  call("StartAtLogin").then((on) => { $("#start-login").checked = on; }).catch(showError);
+}
+loadStartAtLogin();
+$("#start-login").onchange = async (event) => {
+  const box = event.target;
+  setStatus();
+  try {
+    await call("SetStartAtLogin", box.checked);
+  } catch (error) {
+    box.checked = !box.checked;
+    showError(error);
+  }
+};
 $("#tray-hide").onchange = async (event) => {
   const box = event.target;
   setStatus();
@@ -1105,7 +1123,8 @@ mygo.on("sync:update", update => {
   }
   if (update.state === "watching") {
     const line = document.getElementById("watcher-" + update.mappingId);
-    if (line) line.textContent = update.message;
+    // Without a message, a delayed sync was planned or dropped: the badge changes too.
+    if (line && update.message) line.textContent = update.message;
     else refresh().catch(showError);
     return;
   }

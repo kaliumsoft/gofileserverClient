@@ -84,6 +84,10 @@ Listing progress uses the previous completed remote listing as an estimate.
 The first scan shows files found. Counts exclude ignored files and folders.
 After listing, the client knows the exact number of remote files to check.
 
+**Start when you sign in** in Settings starts the app when you sign in. It is off
+by default. If **Minimize and close to system tray** is on and a tray is there,
+the app then starts in the tray without showing its window.
+
 Use Edit in Settings to change a folder’s account or paths. Changes
 preserve exclusions and pause the folder with fresh sync history. Review
 both paths before resuming. No files are moved.
