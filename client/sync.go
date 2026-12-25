@@ -102,7 +102,7 @@ func listingProgress(found, previous int) string {
 
 func emitSyncUpdate(update SyncUpdate) {
 	_ = SyncUpdates.Broadcast(update)
-	if update.State != "progress" { // too frequent; the tray's ticker shows it
+	if update.State != "progress" && update.State != "watching" { // too frequent; the tray's ticker shows it
 		signalTray()
 	}
 }

@@ -240,14 +240,26 @@ form > button { align-self: end; }
 .sync-settings select { width: auto; min-width: 200px; }
 .sync-settings input { width: 16px; height: 16px; accent-color: var(--primary); }
 .sync-settings p { margin: var(--s1) 0 var(--s2); font-size: 13px; color: var(--muted); }
-#account-list .mapping { align-items: center; }
-#account-list .mapping > div { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.heading-row { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--s3); }
+.heading-row > div { flex: 1 1 260px; min-width: 0; }
+#settings-mapping-list .mapping { min-height: 0; }
+.row-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s1); }
+.row-now { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); margin-left: auto; }
+.row-now:empty { display: none; }
+/* An account and, indented below it, its sync folders. */
+#settings-mapping-list { gap: var(--s5); margin-top: var(--s5); }
+.account-group { min-width: 0; padding: 0; border: 0; }
+.account-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); margin-bottom: var(--s2); }
+.account-heading h4 { flex: 1 1 200px; min-width: 0; margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.account-heading > div { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.account-group > .mapping-list { margin: 0; padding-left: var(--s4); border-left: 2px solid var(--border); }
 
 .conflict-help { display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr); gap: var(--s2) var(--s4); margin: 0 0 var(--s4); font-size: 13px; }
 .conflict-help[hidden] { display: none; }
 .conflict-help dt { font-weight: 650; overflow-wrap: anywhere; }
 .conflict-help dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
 .conflict-help dd.has-error { color: var(--danger); }
+.license-text { max-height: 240px; overflow: auto; margin: 0; padding: var(--s3); border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); color: var(--muted); font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; }
 .conflict-list { display: grid; gap: var(--s3); margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
 .conflict-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); padding: var(--s4); border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); }
 .conflict-group h3 { margin: 0; font-size: 14px; }
@@ -273,9 +285,15 @@ dialog button { margin-top: var(--s1); }
 #trash-excluded ul { margin: 0 0 12px; padding: 8px 12px; max-height: 160px; overflow: auto; list-style: none; border: 1px solid var(--border); border-radius: 8px; color: var(--text); font: 13px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; }
 #trash-excluded li { overflow-wrap: anywhere; }
 #trash-excluded .remove-choice { margin-top: 0; }
-#mapping-note, #mapping-error { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
-#mapping-error:empty { display: none; }
-#mapping-error, #remove-error, #remove-mapping-error, #rules-error, #missing-error { color: var(--danger); }
+.form-dialog { width: min(680px, 92vw); max-width: 92vw; }
+.form-dialog form > :is(p, .dialog-buttons) { grid-column: 1 / -1; margin-bottom: 0; }
+.form-dialog form > p { font-size: 13px; }
+.form-dialog form > p:empty { display: none; }
+.form-dialog form > .dialog-buttons { margin-top: 0; }
+.form-dialog .danger { margin-right: auto; } /* away from Cancel and Save */
+.form-dialog .path-picker button, .form-dialog .text-button { margin-top: 0; }
+#use-password { grid-column: 1 / -1; justify-self: start; }
+#mapping-error, #account-error, #remove-error, #remove-mapping-error, #rules-error, #missing-error { color: var(--danger); }
 
 #search-results { margin-top: var(--s4); }
 #search-results h3 { margin: var(--s5) 0 var(--s1); }
@@ -306,7 +324,6 @@ dialog button { margin-top: var(--s1); }
   form { grid-template-columns: 1fr; }
   form > label:first-child { grid-column: auto; }
   .mapping { grid-template-columns: 1fr; }
-  #settings-mapping-list .path-picker { justify-content: start; }
   .conflict-help { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .conflict-help dd { margin-bottom: var(--s2); }
   .top-bar .tabs { gap: 0; }
@@ -331,21 +348,9 @@ dialog button { margin-top: var(--s1); }
 .tab-panel[hidden] { display: none; }
 .folder-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
 /* Folder selection tree */
-.job-rules-actions { grid-column: 1 / -1; justify-self: start; display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .folder-tree { display: grid; gap: 2px; max-height: 45vh; overflow: auto; margin: 0 0 12px; padding: 4px; border: 1px solid var(--hairline); border-radius: var(--radius); }
 .folder-row { display: flex; align-items: center; gap: 6px; min-height: 40px; }
 .folder-toggle { width: 40px; min-width: 40px; padding: 0; text-align: center; text-decoration: none; }
 .folder-check { display: flex; align-items: center; gap: var(--s2); min-height: 40px; min-width: 0; color: var(--text); font-size: 14px; font-weight: 500; }
 .folder-check input { width: 16px; height: 16px; accent-color: var(--primary); flex: none; }
 .folder-check span { overflow-wrap: anywhere; }
-
-/* Collapsed add forms: a single summary line until the user opens them. */
-.add-panel { margin-bottom: 10px; }
-.add-panel > summary { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 var(--s4); border: 1px solid var(--primary); border-radius: var(--radius); background: var(--primary); color: var(--on-primary); font-size: 14px; font-weight: 600; list-style: none; }
-.add-panel > summary::-webkit-details-marker { display: none; }
-.add-panel > summary::before { content: "+"; font-size: 16px; line-height: 1; }
-.add-panel[open] > summary::before { content: "−"; }
-.add-panel > summary:hover { background: color-mix(in srgb, var(--primary) 88%, var(--text)); }
-.add-panel > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.add-panel[open] > summary { margin-bottom: var(--s4); border-color: var(--border); background: transparent; color: var(--text); }
-.add-panel[open] > summary:hover { background: var(--primary-soft); }

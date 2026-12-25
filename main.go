@@ -6,7 +6,7 @@ import (
 	"gofileserverclient/client"
 )
 
-//go:embed ui/*
+//go:embed ui/* LICENSE
 var web embed.FS
 
 func main() { client.Run(web) }
