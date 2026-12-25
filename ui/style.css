@@ -141,6 +141,7 @@ h3 { margin: 0 0 var(--s1); font-size: 16px; font-weight: 650; overflow-wrap: an
 .badge { justify-self: start; display: inline-block; padding: 0 var(--s2); border: 1px solid currentColor; border-radius: 6px; color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1.7; }
 .badge.ok { color: var(--primary); }
 .badge.warn { color: var(--conflict); }
+.badge.waiting { background: color-mix(in srgb, var(--conflict) 12%, transparent); } /* filled, unlike the Error badge */
 .badge.error { color: var(--danger); }
 .has-error::before { content: "Error: "; }
 p.has-error, #background-status.has-error, #search-results p.has-error, .load-error, dialog p.load-error { color: var(--danger); }
@@ -251,6 +252,7 @@ form > button { align-self: end; }
 .conflict-reason { margin: 0; color: var(--muted); font-size: 13px; }
 .conflict-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .conflict-actions .hint { flex-basis: 100%; }
+.conflict-group summary { line-height: 40px; cursor: pointer; font-size: 14px; font-weight: 600; }
 .conflict-group ul { margin: var(--s2) 0 0; padding: 0; list-style: none; }
 .conflict-group ul li { display: grid; gap: var(--s2); padding: var(--s3) 0; border-top: 1px solid var(--hairline); }
 .conflict-path { font: 13px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; }

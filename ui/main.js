@@ -530,7 +530,9 @@ async function refresh() {
     ["keep-remote", "Keep remote", "Move the local file to the trash and download the server copy. If the server file is gone, only the local file moves."],
     ["keep-both", "Keep both", "Keep the local file as a copy and download the server version."],
   ];
-  conflictList.replaceChildren(...[...groups.values()].map((group) => {
+  // A refresh must not collapse an expanded list. Read the DOM: the toggle event comes too late.
+  const expanded = new Set([...conflictList.querySelectorAll("details[open]")].map((d) => d.dataset.key));
+  conflictList.replaceChildren(...[...groups].map(([key, group]) => {
     const item = el("li", "conflict-group");
     const owner = mappings.find((m) => m.id === group.mappingId);
     const bulk = el("div", "conflict-actions");
@@ -589,9 +591,20 @@ async function refresh() {
       }
       files.append(row);
     }
-    item.append(el("span", "badge warn", groupChoices.length ? "Needs your decision" : "Not synced"),
-      el("h3", "", owner ? `${owner.remoteLabel} ⇄ ${owner.local}` : group.mappingId),
-      el("p", "conflict-reason", `${group.reason} (${group.items.length})`), bulk, files);
+    const details = document.createElement("details");
+    details.dataset.key = key;
+    details.open = expanded.has(key);
+    const count = group.items.length;
+    const noun = groupChoices.length ? "conflict" : "sync problem";
+    const queuedCount = count - open.length;
+    details.append(el("summary", "", `${count} ${noun}${count === 1 ? "" : "s"}${queuedCount ? `, ${queuedCount} queued` : ""}`), files);
+    const waiting = groupChoices.length > 0 && open.length > 0;
+    const badge = !groupChoices.length ? el("span", "badge warn", "Not synced")
+      : waiting ? el("span", "badge warn waiting", "Waiting for your input")
+      : el("span", "badge ok", "Queued, applied at next sync");
+    item.append(badge, el("h3", "", owner ? `${owner.remoteLabel} ⇄ ${owner.local}` : group.mappingId));
+    if (waiting) item.append(el("p", "hint", "Choose what to keep for each file below. Nothing changes until you choose."));
+    item.append(el("p", "conflict-reason", group.reason), bulk, details);
     return item;
   }));
   if (!conflicts.length) conflictList.replaceChildren(el("li", "empty", "No conflicts. Nothing to decide."));
@@ -1022,7 +1035,7 @@ mygo.on("sync:update", update => {
 
 // Debug footer: the build, read once.
 call("BuildInfo").then((b) => {
-  $("#build-info").textContent = `commit ${b.commit.slice(0, 7)} · built ${b.date.slice(0, 10)}`;
+  $("#build-info").textContent = `commit ${b.commit.slice(0, 7)} · built ${b.date}`;
   $("#build-info").title = `commit ${b.commit}\nbuilt ${b.date}`;
 }).catch(() => {});
 
