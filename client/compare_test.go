@@ -91,7 +91,7 @@ func TestServerChangeKeepsOnlyHashCache(t *testing.T) {
 	r.check(setPaused(ctx, r.m.ID, false))
 	r.m.Paused = false
 	r.dav.onRequest(nil)
-	if msg := r.mustSync(); msg != "3 files listed · 0 downloaded, 0 uploaded, 1 conflicts" {
+	if msg := r.mustSync(); msg != "3 files listed · 0 downloaded, 0 uploaded, 0 deleted, 1 conflicts" {
 		t.Fatal(msg)
 	}
 
@@ -117,7 +117,7 @@ func TestFirstSyncWithListedChecksumsDownloadsNothing(t *testing.T) {
 		r.dav.nodes[name].sum = "SHA256:" + shaOf(data)
 	}
 	r.dav.onRequest(nil)
-	if msg := r.mustSync(); msg != "20 files listed · 0 downloaded, 0 uploaded, 0 conflicts" {
+	if msg := r.mustSync(); msg != "20 files listed · 0 downloaded, 0 uploaded, 0 deleted, 0 conflicts" {
 		t.Fatal(msg)
 	}
 	if got := r.dav.requests(); len(got) != 0 {
@@ -187,7 +187,7 @@ func TestFirstSyncComparesSeveralFilesAtOnce(t *testing.T) {
 			var shown []string
 			msg, err := syncMappingWithOptions(t.Context(), r.m, r.a, syncOptions{activity: func(text string) { shown = append(shown, text) }})
 			r.check(err)
-			if msg != "10 files listed · 0 downloaded, 0 uploaded, 2 conflicts" {
+			if msg != "10 files listed · 0 downloaded, 0 uploaded, 0 deleted, 2 conflicts" {
 				t.Fatal(msg)
 			}
 			if g.most != tc.want {
@@ -354,7 +354,7 @@ func TestUploadOfFileChangedAfterHashing(t *testing.T) {
 						}
 					}})
 					r.check(err)
-					if !once || msg != "1 files listed · 0 downloaded, 1 uploaded, 0 conflicts" && msg != "0 files listed · 0 downloaded, 1 uploaded, 0 conflicts" {
+					if !once || msg != "1 files listed · 0 downloaded, 1 uploaded, 0 deleted, 0 conflicts" && msg != "0 files listed · 0 downloaded, 1 uploaded, 0 deleted, 0 conflicts" {
 						t.Fatal(once, msg)
 					}
 					var got []putSeen
@@ -385,7 +385,7 @@ func TestUploadOfFileChangedAfterHashing(t *testing.T) {
 						t.Fatal("history does not have the sent bytes", base, stats)
 					}
 					r.dav.onRequest(nil)
-					if msg := r.mustSync(); msg != "1 files listed · 0 downloaded, 0 uploaded, 0 conflicts" || len(r.dav.requests()) != 0 {
+					if msg := r.mustSync(); msg != "1 files listed · 0 downloaded, 0 uploaded, 0 deleted, 0 conflicts" || len(r.dav.requests()) != 0 {
 						t.Fatal(msg, r.dav.requests())
 					}
 				})

@@ -299,25 +299,28 @@ func TestPlannedSync(t *testing.T) {
 // What makes the next delayed sync come soon: transfers and deletions on either side.
 func TestRunReportsChanges(t *testing.T) {
 	r := newRig(t)
-	run := func(what string, want bool) {
+	run := func(what string, want bool, deleted int) {
 		t.Helper()
 		changed := false
-		_, err := syncMappingWithOptions(context.Background(), r.m, r.a, syncOptions{changed: &changed})
+		msg, err := syncMappingWithOptions(context.Background(), r.m, r.a, syncOptions{changed: &changed})
 		r.check(err)
 		if changed != want {
 			t.Fatalf("%s: changed = %v", what, changed)
+		}
+		if !strings.Contains(msg, fmt.Sprintf(", %d deleted,", deleted)) {
+			t.Fatalf("%s: message = %q", what, msg)
 		}
 	}
 	for _, name := range []string{"a", "b", "keep"} {
 		r.dav.put(name, name)
 	}
-	run("download", true)
-	run("nothing", false)
+	run("download", true, 0)
+	run("nothing", false, 0)
 	r.write("up.txt", "u")
-	run("upload", true)
+	run("upload", true, 0)
 	r.check(os.Remove(r.path("a")))
-	run("delete on the server", true)
+	run("delete on the server", true, 1)
 	r.dav.rm("b")
-	run("delete here", true)
-	run("nothing again", false)
+	run("delete here", true, 1)
+	run("nothing again", false, 0)
 }

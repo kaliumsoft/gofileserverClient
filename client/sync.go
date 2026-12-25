@@ -331,7 +331,7 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 		remote: map[string]remoteFile{}, remoteDirs: map[string]bool{}, held: map[string]bool{}, fresh: map[string]bool{},
 	}
 	if options.changed != nil {
-		defer func() { *options.changed = s.downloaded+s.uploaded+s.otherChanges > 0 }()
+		defer func() { *options.changed = s.downloaded+s.uploaded+s.deleted+s.otherChanges > 0 }()
 	}
 	if err := s.loadState(ctx); err != nil {
 		return "", err
@@ -375,7 +375,7 @@ func syncMappingWithOptions(ctx context.Context, m Mapping, a Account, options s
 	if err := s.recordOutcome(ctx); err != nil {
 		return "", err
 	}
-	message = fmt.Sprintf("%d files listed · %d downloaded, %d uploaded, %d conflicts", len(s.remote), s.downloaded, s.uploaded, s.conflicted)
+	message = fmt.Sprintf("%d files listed · %d downloaded, %d uploaded, %d deleted, %d conflicts", len(s.remote), s.downloaded, s.uploaded, s.deleted, s.conflicted)
 	if waiting > 0 {
 		message += fmt.Sprintf(", %d deletions waiting", waiting)
 	}
@@ -413,7 +413,8 @@ type syncRun struct {
 	// held has the paths this run listed as a conflict or as not synced. Nothing at or below them is touched.
 	held                                        map[string]bool
 	downloaded, uploaded, conflicted, notSynced int
-	otherChanges                                int // deletions and applied conflict choices, on either side
+	deleted                                     int // files deleted on either side
+	otherChanges                                int // folder deletions and applied conflict choices, on either side
 }
 
 // loadState reads what earlier runs left in the mapping database.
@@ -1250,7 +1251,7 @@ func (s *syncRun) applyRemoteDeletions(ctx context.Context, deletions []string) 
 				if err := trashItem(p); err != nil {
 					return s.recordConflict(ctx, rel, "local file could not be moved to trash: "+err.Error())
 				}
-				s.otherChanges++
+				s.deleted++
 				s.options.logf("move to trash %s", rel)
 			} else {
 				s.options.logf("resolve %s: upload local as new file", rel)
@@ -1282,7 +1283,7 @@ func (s *syncRun) applyRemoteDeletions(ctx context.Context, deletions []string) 
 		if err := trashItem(p); err != nil {
 			return s.recordConflict(ctx, rel, "remote file was deleted; local file could not be moved to trash: "+err.Error())
 		}
-		s.otherChanges++
+		s.deleted++
 		s.options.logf("move to trash %s", rel)
 		return forget()
 	}
@@ -1526,7 +1527,7 @@ func (s *syncRun) deleteRemoteFiles(ctx context.Context, deletions []string, not
 		if err != nil {
 			return err
 		}
-		s.otherChanges++
+		s.deleted++
 		if err := deleteBaseline(ctx, s.db, s.m.ID, rel); err != nil {
 			return err
 		}
