@@ -868,7 +868,6 @@ $("#sync-now").onclick = () => queueAction("SyncNow");
 $("#stop-all").onclick = () => queueAction("StopSync", "");
 $("#parallel").onchange = event => queueAction("SetParallel", event.target.checked);
 $("#cpu-level").onchange = event => queueAction("SetCPULevel", event.target.value);
-if (navigator.userAgent.includes("Windows")) $("#start-login").nextSibling.textContent = " Start with Windows";
 // The system keeps this one and can turn it off, so the Settings tab reads it again.
 function loadStartAtLogin() {
   call("StartAtLogin").then((on) => { $("#start-login").checked = on; }).catch(showError);
