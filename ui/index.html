@@ -17,10 +17,10 @@
       </header>
       <div class="top-bar">
       <nav class="tabs" role="tablist" aria-label="Sections">
-        <button type="button" class="tab" role="tab" data-tab="activity" aria-controls="panel-activity" aria-selected="true">Activity</button>
+        <button type="button" class="tab" role="tab" data-tab="activity" aria-controls="panel-activity" aria-selected="true">Activity<span class="tab-dot" aria-hidden="true" hidden></span><span class="visually-hidden"></span></button>
         <button type="button" class="tab" role="tab" data-tab="search" aria-controls="panel-search" aria-selected="false">Search</button>
-        <button type="button" class="tab" role="tab" data-tab="settings" aria-controls="panel-settings" aria-selected="false">Settings</button>
-        <button type="button" class="tab" role="tab" data-tab="messages" aria-controls="panel-messages" aria-selected="false">Conflicts</button>
+        <button type="button" class="tab" role="tab" data-tab="settings" aria-controls="panel-settings" aria-selected="false">Settings<span class="tab-dot" aria-hidden="true" hidden></span><span class="visually-hidden"></span></button>
+        <button type="button" class="tab" role="tab" data-tab="messages" aria-controls="panel-messages" aria-selected="false">Conflicts<span class="tab-dot" aria-hidden="true" hidden></span><span class="visually-hidden"></span></button>
       </nav>
       <pre id="status" role="status" aria-live="polite" tabindex="0"></pre>
       </div>
@@ -215,6 +215,6 @@
       <footer>Protected by conditional WebDAV requests · Credentials kept in your system vault or a private file</footer>
     </main>
     <script type="module" src="main.js"></script>
-  <div id="debug-stats" class="debug-stats" aria-hidden="true"></div>
+  <div id="debug-stats" class="debug-stats" aria-hidden="true"><span id="live-stats"></span><span id="build-info"></span></div>
   </body>
 </html>

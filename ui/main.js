@@ -263,6 +263,13 @@ function reviewMissing(mapping) {
   missingDialog.showModal();
 }
 
+// The red dot on a tab says that something there waits for the user.
+function markTab(name, count) {
+  const tab = $(`.tab[data-tab="${name}"]`);
+  tab.querySelector(".tab-dot").hidden = !count;
+  tab.querySelector(".visually-hidden").textContent = count ? `${count} item${count === 1 ? " needs" : "s need"} attention` : "";
+}
+
 async function refresh() {
   const request = ++refreshID;
   const [accounts, mappings, conflicts, queue] = await Promise.all([
@@ -387,6 +394,7 @@ async function refresh() {
       : job?.state === "offline" ? ["Retrying", "warn"] : [""];
     details.append(remote, localLine, ...(activity || state === "Error" ? [progress] : []));
     if (state) details.prepend(el("span", `badge ${tone ?? ""}`, state));
+    row.dataset.state = state;
     const pause = document.createElement("button");
     pause.type = "button";
     pause.className = "menu-item";
@@ -594,6 +602,11 @@ async function refresh() {
   $("#pick-remote").disabled = accounts.length === 0;
   $("#mapping-submit").disabled = accounts.length === 0;
   for (const control of [$("#pick-remote"), $("#mapping-submit")]) control.title = accounts.length ? "" : "Add an account first";
+  markTab("messages", conflicts.filter((c) => !c.reason.startsWith("not synced: ") && !Object.hasOwn(queued.get(c.mappingId), c.path)).length);
+  // The status line usually repeats a folder's error, so it counts only when no row does.
+  markTab("activity", list.querySelectorAll('[data-state="Error"], [data-state="Needs your decision"]').length
+    || Number($("#background-status").classList.contains("has-error")));
+  markTab("settings", settingsList.querySelectorAll('[data-state="Error"]').length);
   const busy = mappings.filter(m => Number.isFinite(rank(m))).length;
   $("#stop-all").disabled = busy === 0;
   $("#stop-all").title = busy === 0 ? "Nothing is syncing" : "";
@@ -1007,10 +1020,16 @@ mygo.on("sync:update", update => {
   refresh().catch(showError);
 });
 
+// Debug footer: the build, read once.
+call("BuildInfo").then((b) => {
+  $("#build-info").textContent = `commit ${b.commit.slice(0, 7)} · built ${b.date.slice(0, 10)}`;
+  $("#build-info").title = `commit ${b.commit}\nbuilt ${b.date}`;
+}).catch(() => {});
+
 // Debug footer: app CPU, memory and transfer rates, refreshed every 2 seconds.
 setInterval(async () => {
   try {
     const s = await call("Stats");
-    $("#debug-stats").textContent = `${s.cpu < 0 ? "" : `CPU ${s.cpu.toFixed(0)}% · `}Mem ${s.memMB.toFixed(0)} MB · ↓ ${s.downKB.toFixed(0)} KB/s · ↑ ${s.upKB.toFixed(0)} KB/s`;
+    $("#live-stats").textContent = `${s.cpu < 0 ? "" : `CPU ${s.cpu.toFixed(0)}% · `}Mem ${s.memMB.toFixed(0)} MB · ↓ ${s.downKB.toFixed(0)} KB/s · ↑ ${s.upKB.toFixed(0)} KB/s`;
   } catch {}
 }, 2000);
