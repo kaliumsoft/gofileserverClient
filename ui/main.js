@@ -40,47 +40,56 @@ function showSigningIn(on) {
   $("#signin-message").textContent = on ? "Waiting for you to approve in the browser…" : "";
   $("#signin-cancel").hidden = !on;
 }
+const accountDialog = $("#account-dialog");
+// The page behind the dialog cannot be read, so an error shows in the dialog while it is open.
+function accountError(error) {
+  if (accountDialog.open) $("#account-error").textContent = String(error.message ?? error);
+  else showError(error);
+}
 async function cancelSignIn() {
   if (!signingIn) return;
   signInCanceled = true;
   try { await call("SignInCancel"); }
-  catch (error) { showError(error); }
+  catch (error) { accountError(error); }
 }
 async function signIn() {
   const { server, alias } = accountForm.elements;
   if (signingIn || !server.reportValidity() || !alias.reportValidity()) return;
   signInCanceled = false;
   setStatus();
+  $("#account-error").textContent = "";
   showSigningIn(true);
   $("#signin-cancel").focus();
   try {
     await call("SignIn", editing?.id ?? "", server.value, alias.value);
     showSigningIn(false);
-    editAccount();
+    accountDialog.close();
     setStatus("Account saved.");
     await refresh();
   } catch (error) {
     showSigningIn(false);
     // Only the message reaches JS; this prefix (client/login_flow.go) marks a password to revoke, which must stay visible.
     if (signInCanceled && !String(error.message ?? error).includes("the server issued an app password that was not saved")) setStatus("Sign-in canceled.");
-    else showError(error);
+    else accountError(error);
     $("#account-signin").focus();
   }
 }
 $("#account-signin").onclick = signIn;
 $("#signin-cancel").onclick = cancelSignIn;
 
-function editAccount(account) {
-  cancelSignIn();
+// Without an account, the form adds one. folders is how many sync folders the account has.
+function editAccount(account, folders) {
   editing = account;
-  $("#account-details").open = Boolean(account);
-  $("#account-details > summary").textContent = account ? "Edit account" : "Add account";
+  $("#account-title").textContent = account ? "Edit account" : "Add account";
+  $("#account-error").textContent = "";
   accountForm.reset();
   showPasswordFields(Boolean(account));
   accountForm.elements.password.required = !account;
   accountForm.elements.password.placeholder = account ? "Leave blank to keep password" : "App password";
-  $("#cancel-edit").hidden = !account;
   $("#account-submit").textContent = account ? "Save changes" : "Add account";
+  $("#remove-account-edit").hidden = !account;
+  $("#remove-account-edit").onclick = () => confirmRemoveAccount(account, folders);
+  accountDialog.showModal();
   if (account) {
     accountForm.elements.server.value = account.server;
     accountForm.elements.username.value = account.username;
@@ -88,7 +97,12 @@ function editAccount(account) {
     accountForm.elements.alias.focus();
   }
 }
-$("#cancel-edit").onclick = () => editAccount();
+$("#add-account").onclick = () => editAccount();
+$("#cancel-edit").onclick = () => accountDialog.close();
+accountDialog.addEventListener("close", () => {
+  cancelSignIn();
+  editing = undefined;
+});
 
 let refreshID = 0;
 const mappingForm = $("#mapping-form");
@@ -118,7 +132,7 @@ function confirmRemoveMapping(mapping) {
     try {
       await call("RemoveMapping", mapping.id, trashLocal);
       dialog.close();
-      editMapping();
+      mappingDialog.close();
       setStatus("Sync folder removed.");
     } catch (error) {
       $("#remove-mapping-error").textContent = String(error);
@@ -210,25 +224,58 @@ async function showServerVersions() {
   }
 }
 
-function editMapping(mapping) {
+function confirmRemoveAccount(account, folders) {
+  const dialog = $("#remove-account");
+  const confirm = $("#confirm-remove");
+  $("#remove-question").textContent = "Remove " + accountName(account) + " and its sync folders?";
+  $("#remove-account-local-legend").textContent = `Local folders (${folders})`;
+  $("#remove-error").textContent = "";
+  $("#keep-account").onclick = () => dialog.close();
+  dialog.querySelector('[name="account-local"][value="keep"]').checked = true;
+  confirm.onclick = async () => {
+    setStatus();
+    confirm.disabled = true;
+    confirm.textContent = "Removing…";
+    holdDialog(dialog, $("#keep-account"), true);
+    const trashLocal = dialog.querySelector('[name="account-local"]:checked').value === "trash";
+    try {
+      await call("RemoveAccount", account.id, trashLocal);
+      dialog.close();
+      accountDialog.close();
+      setStatus("Account removed.");
+    } catch (error) {
+      $("#remove-error").textContent = String(error);
+    } finally {
+      confirm.disabled = false;
+      confirm.textContent = "Remove account";
+      holdDialog(dialog, $("#keep-account"), false);
+      await refresh();
+    }
+  };
+  dialog.showModal();
+}
+
+const mappingDialog = $("#mapping-dialog");
+// Without a mapping, the form adds one to the account with accountID.
+function editMapping(mapping, accountID) {
   editingMapping = mapping;
-  $("#mapping-details").open = Boolean(mapping);
-  $("#mapping-details > summary").textContent = mapping ? "Edit sync folder" : "Add sync folder";
+  $("#mapping-title").textContent = mapping ? "Edit sync folder" : "Add sync folder";
   mappingForm.reset();
+  mappingForm.elements.account.value = mapping?.accountId ?? accountID;
   $("#mapping-error").textContent = "";
-  $("#cancel-mapping").hidden = $("#mapping-note").hidden = !mapping;
-  $("#remove-mapping-edit").hidden = !mapping;
+  $("#mapping-note").hidden = $("#remove-mapping-edit").hidden = !mapping;
   $("#remove-mapping-edit").onclick = () => confirmRemoveMapping(mapping);
   $("#mapping-submit").textContent = mapping ? "Save changes" : "Add sync folder";
   if (mapping) {
-    mappingForm.elements.account.value = mapping.accountId;
     const path = new URL(mapping.remote).pathname.replace(/^.*?\/remote\.php\/dav\/files\/[^/]+\/?/, "");
     mappingForm.elements.remotePath.value = decodeURIComponent(path) || ".";
     mappingForm.elements.local.value = mapping.local;
-    mappingForm.elements.remotePath.focus();
   }
+  mappingDialog.showModal();
+  mappingForm.elements.remotePath.focus();
 }
-$("#cancel-mapping").onclick = () => editMapping();
+$("#cancel-mapping").onclick = () => mappingDialog.close();
+mappingDialog.addEventListener("close", () => { editingMapping = undefined; });
 
 $("#global-rules").onclick = () => editRules();
 async function editRules(mapping) {
@@ -312,8 +359,8 @@ async function refresh() {
   const undecided = conflicts.filter((c) => !c.reason.startsWith("not synced: ") && !Object.hasOwn(queued.get(c.mappingId), c.path));
   $("#parallel").checked = queue.parallel;
   $("#cpu-level").value = queue.cpuLevel;
-  if (editing && !accounts.some(a => a.id === editing.id)) editAccount();
-  if (editingMapping && !mappings.some(m => m.id === editingMapping.id)) editMapping();
+  if (editing && !accounts.some(a => a.id === editing.id)) accountDialog.close();
+  if (editingMapping && !mappings.some(m => m.id === editingMapping.id)) mappingDialog.close();
   const select = $("#account-select");
   const selected = select.value;
   select.replaceChildren(...accounts.map((account) => {
@@ -327,50 +374,19 @@ async function refresh() {
     control.disabled = !accounts.length;
     control.title = accounts.length ? "" : "Add an account in Settings first";
   }
-  const accountHeading = (account) => {
+  const accountHeading = (account, folders) => {
     const row = el("div", "account-heading");
     const name = el("h4", "", accountName(account));
     const actions = document.createElement("div");
     const edit = document.createElement("button");
     edit.className = "secondary";
-    edit.textContent = "Edit";
+    edit.textContent = "Edit account";
     edit.setAttribute("aria-label", "Edit account " + name.textContent);
-    edit.onclick = () => editAccount(account);
-    const remove = document.createElement("button");
-    remove.className = "secondary danger";
-    remove.textContent = "Remove";
-    remove.setAttribute("aria-label", "Remove account " + name.textContent);
-    remove.onclick = () => {
-      const dialog = $("#remove-account");
-      const confirm = $("#confirm-remove");
-      const folders = mappings.filter((m) => m.accountId === account.id).length;
-      $("#remove-question").textContent = "Remove " + name.textContent + " and its sync folders?";
-      $("#remove-account-local-legend").textContent = `Local folders (${folders})`;
-      $("#remove-error").textContent = "";
-      $("#keep-account").onclick = () => dialog.close();
-      dialog.querySelector('[name="account-local"][value="keep"]').checked = true;
-      confirm.onclick = async () => {
-        setStatus();
-        confirm.disabled = true;
-        confirm.textContent = "Removing…";
-        holdDialog(dialog, $("#keep-account"), true);
-        const trashLocal = dialog.querySelector('[name="account-local"]:checked').value === "trash";
-        try {
-          await call("RemoveAccount", account.id, trashLocal);
-          dialog.close();
-          setStatus("Account removed.");
-        } catch (error) {
-          $("#remove-error").textContent = String(error);
-        } finally {
-          confirm.disabled = false;
-          confirm.textContent = "Remove account";
-          holdDialog(dialog, $("#keep-account"), false);
-          await refresh();
-        }
-      };
-      dialog.showModal();
-    };
-    actions.append(edit, remove);
+    edit.onclick = () => editAccount(account, folders);
+    const add = el("button", "secondary", "Add sync folder");
+    add.setAttribute("aria-label", "Add sync folder to " + name.textContent);
+    add.onclick = () => editMapping(undefined, account.id);
+    actions.append(add, edit);
     row.append(name, actions);
     return row;
   };
@@ -449,7 +465,7 @@ async function refresh() {
     });
     const exclusions = document.createElement("button");
     exclusions.type = "button";
-    exclusions.className = activity ? "menu-item" : "secondary job-rules";
+    exclusions.className = activity ? "menu-item" : "secondary";
     exclusions.disabled = Boolean(broken);
     exclusions.title = broken || "Files and folders that never sync";
     exclusions.textContent = `Folder exclusions (${mapping.exclusions?.length ?? 0})`;
@@ -471,10 +487,7 @@ async function refresh() {
     edit.className = activity ? "menu-item" : "secondary";
     edit.textContent = "Edit";
     edit.setAttribute("aria-label", "Edit mapping for " + mapping.local);
-    edit.onclick = () => {
-      if (activity) showTab("settings"); // the form is there
-      editMapping(mapping);
-    };
+    edit.onclick = () => editMapping(mapping);
     // Editing waits for the running sync; Stop sync lets the user change it now.
     edit.disabled = busy || Boolean(broken);
     edit.title = broken || (busy ? "Can't edit while syncing. Stop the sync first." : "");
@@ -486,18 +499,6 @@ async function refresh() {
     chooseFolders.onclick = () => editFolderSelection(mapping);
     chooseFolders.disabled = Boolean(broken);
     chooseFolders.title = broken;
-    if (position >= 0 && !activity) {
-      for (const [label, delta] of [["Up", -1], ["Down", 1]]) {
-        const move = document.createElement("button");
-        move.textContent = "Move " + label.toLowerCase();
-        move.className = "secondary";
-        move.setAttribute("aria-label", `Move ${mapping.local} ${label.toLowerCase()}`);
-        move.disabled = position + delta < 0 || position + delta >= queue.waiting.length;
-        move.title = move.disabled ? (delta < 0 ? "Already first in the queue" : "Already last in the queue") : "";
-        move.onclick = () => queueAction("MoveSync", mapping.id, delta);
-        actions.append(move);
-      }
-    }
     if (activity) {
       const wrap = document.createElement("div");
       wrap.className = "mapping-more-wrap";
@@ -528,7 +529,22 @@ async function refresh() {
       row.append(details, actions);
       return row;
     }
-    actions.append(edit);
+    // One line of buttons: the settings first, then, on the right, what depends on the state.
+    actions.className = "row-actions";
+    const now = el("div", "row-now");
+    actions.append(edit, chooseFolders, exclusions, now);
+    if (position >= 0) {
+      for (const [label, delta] of [["Up", -1], ["Down", 1]]) {
+        const move = document.createElement("button");
+        move.textContent = "Move " + label.toLowerCase();
+        move.className = "secondary";
+        move.setAttribute("aria-label", `Move ${mapping.local} ${label.toLowerCase()}`);
+        move.disabled = position + delta < 0 || position + delta >= queue.waiting.length;
+        move.title = move.disabled ? (delta < 0 ? "Already first in the queue" : "Already last in the queue") : "";
+        move.onclick = () => queueAction("MoveSync", mapping.id, delta);
+        now.append(move);
+      }
+    }
     if (broken) {
       // The other Remove button is in the edit form, which is disabled here.
       const remove = document.createElement("button");
@@ -537,21 +553,18 @@ async function refresh() {
       remove.textContent = "Remove";
       remove.setAttribute("aria-label", "Remove sync folder " + mapping.local);
       remove.onclick = () => confirmRemoveMapping(mapping);
-      actions.append(remove);
+      now.append(remove);
     }
     if (busy) {
       const stop = document.createElement("button");
       stop.type = "button";
       stop.className = "secondary";
-      stop.textContent = "Stop sync";
+      stop.textContent = "Stop"; // as in Activity
       stop.setAttribute("aria-label", "Stop sync for " + mapping.local);
       stop.onclick = () => queueAction("StopSync", mapping.id);
-      actions.append(stop);
+      now.append(stop);
     }
-    const ruleActions = document.createElement("div");
-    ruleActions.className = "job-rules-actions";
-    ruleActions.append(chooseFolders, exclusions);
-    row.append(details, actions, ruleActions);
+    row.append(details, actions);
     return row;
   };
   list.replaceChildren(...mappings.map((mapping) => buildRow(mapping, true)));
@@ -562,9 +575,9 @@ async function refresh() {
     const group = el("section", "account-group");
     const folders = el("div", "mapping-list");
     folders.append(...(own.length ? own.map((mapping) => buildRow(mapping, false))
-      : [el("p", "empty", "No sync folders yet. Use “Add sync folder”.")]));
+      : [el("p", "empty", "No sync folders yet. Use “Add sync folder” above.")]));
     group.setAttribute("aria-label", accountName(account));
-    group.append(accountHeading(account), folders);
+    group.append(accountHeading(account, own.length), folders);
     return group;
   }), ...mappings.filter((mapping) => !known.has(mapping.accountId)).map((mapping) => buildRow(mapping, false)));
   if (!mappings.length) {
@@ -572,7 +585,7 @@ async function refresh() {
       ? "No sync folders yet. Add one in Settings."
       : "No sync folders yet. Add an account in Settings first."));
   }
-  if (!settingsList.children.length) settingsList.append(el("p", "empty", "No accounts yet. Use “Add account” to connect a server, then add a sync folder."));
+  if (!settingsList.children.length) settingsList.append(el("p", "empty", "No accounts yet. Use “Add account” above to connect a server, then add a sync folder."));
   const conflictList = $("#conflict-list");
   const groups = new Map();
   for (const conflict of conflicts) {
@@ -693,16 +706,23 @@ $("#account-form").addEventListener("submit", async (event) => {
   const values = [data.get("server"), data.get("username"), data.get("password"), data.get("alias")];
   if (editing && (editing.server !== values[0] || editing.username !== values[1]) &&
       !confirm("Changing server or username pauses linked folders and resets sync history. Review destinations before resuming. Continue?")) return;
-  $("#account-submit").disabled = true;
-  setStatus("Checking account…");
+  const submit = $("#account-submit");
+  const label = submit.textContent;
+  submit.disabled = true;
+  submit.textContent = "Checking account…";
+  setStatus();
+  $("#account-error").textContent = "";
   try {
     if (editing) await call("EditAccount", editing.id, ...values);
     else await call("AddAccount", ...values);
-    editAccount();
+    accountDialog.close();
     setStatus("Account saved.");
     await refresh();
-  } catch (error) { showError(error); }
-  finally { $("#account-submit").disabled = false; }
+  } catch (error) { accountError(error); }
+  finally {
+    submit.disabled = false;
+    if (submit.textContent === "Checking account…") submit.textContent = label;
+  }
 });
 
 // All accounts are asked at once. Each shows its own progress, results or error.
@@ -826,7 +846,7 @@ $("#mapping-form").addEventListener("submit", async (event) => {
   try {
     if (editingMapping) await call("EditMapping", editingMapping.id, ...values);
     else await call("AddMapping", ...values);
-    editMapping();
+    mappingDialog.close();
     setStatus("Sync folder saved.");
     await refresh();
   } catch (error) {

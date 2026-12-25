@@ -53,52 +53,14 @@
         <div class="section-heading"><div><h2>Settings</h2><p>Add an account, then choose folders to sync. Changes apply on the next sync.</p></div></div>
         <p id="settings-status" class="settings-status" role="status" aria-live="polite"></p>
         <section class="subsection">
-          <div class="section-heading"><div><h3>Accounts and sync folders</h3><p>Connect a server: sign in with your browser, or use an app password. Then add sync folders: each one pairs a folder on the server with a folder on this device.</p><p>The password is stored in your system vault, or in a permissions-restricted config file when no vault is available. HTTP sends credentials and files without encryption.</p></div></div>
-          <details id="account-details" class="add-panel"><summary>Add account</summary>
-          <form id="account-form">
-            <label>Server URL<input name="server" type="url" placeholder="https://files.example.org" required></label>
-            <label>Server alias (optional)<input name="alias" placeholder="Work" pattern="[^:]*"></label>
-            <label>Username<input name="username" autocomplete="username" placeholder="Username" required></label>
-            <label>App password<input name="password" type="password" autocomplete="new-password" placeholder="App password" required></label>
-            <button id="account-submit" type="submit">Add account</button>
-            <button type="button" id="account-signin">Sign in with browser</button>
-            <button type="button" class="secondary" id="use-password">Use an app password instead</button>
-            <button type="button" class="secondary" id="cancel-edit" hidden>Cancel edit</button>
-            <div id="signin-wait"><span id="signin-message" role="status"></span> <button type="button" class="secondary" id="signin-cancel" hidden>Cancel sign-in</button></div>
-          </form>
-          </details>
-          <details id="mapping-details" class="add-panel"><summary>Add sync folder</summary>
-          <form id="mapping-form">
-            <label>Account<select id="account-select" name="account" required></select></label>
-            <div class="folder-field">
-              <label for="remote-path">Remote folder</label>
-              <div class="path-picker">
-                <input id="remote-path" name="remotePath" placeholder="Account root">
-                <button id="pick-remote" type="button" class="secondary" aria-label="Browse remote folders" disabled>Browse</button>
-              </div>
-              <span class="hint">Starts at the account’s user folder. Use . for its root.</span>
-            </div>
-            <div class="folder-field">
-              <label for="local-path">Local folder</label>
-              <div class="path-picker">
-                <input id="local-path" name="local" placeholder="Choose a folder" required>
-                <button id="pick-folder" type="button" class="secondary" aria-label="Browse local folders">Browse</button>
-              </div>
-            </div>
-            <button id="mapping-submit" type="submit">Add sync folder</button>
-            <button type="button" id="cancel-mapping" class="secondary" hidden>Cancel</button>
-            <button type="button" id="remove-mapping-edit" class="secondary danger" hidden>Remove sync folder</button>
-            <span id="mapping-note" hidden>Changed folders pause with fresh sync history. Review before resuming.</span>
-            <span id="mapping-error" role="alert"></span>
-          </form>
-          </details>
+          <div class="section-heading heading-row"><div><h3>Accounts and sync folders</h3><p>An account connects a server. Each sync folder pairs a folder there with a folder on this device.</p></div><button type="button" id="add-account">Add account</button></div>
           <div id="settings-mapping-list" class="mapping-list"></div>
         </section>
         <fieldset class="sync-settings">
           <legend>Sync options</legend>
           <label><input id="parallel" type="checkbox"> Run different servers in parallel</label>
-          <label>CPU use<select id="cpu-level"><option value="low">Low (25%)</option><option value="normal">Normal (50%)</option><option value="high">High (80%)</option></select></label>
           <p>Folders on the same server sync one at a time.</p>
+          <label>CPU use<select id="cpu-level"><option value="low">Low (25%)</option><option value="normal">Normal (50%)</option><option value="high">High (80%)</option></select></label>
           <p>Global exclusions are name rules for files that never sync, in any folder.</p>
           <button type="button" class="secondary" id="global-rules">Edit global exclusions</button>
         </fieldset>
@@ -136,6 +98,53 @@
         </section>
       </section>
       </div>
+        <dialog id="account-dialog" class="form-dialog" aria-labelledby="account-title">
+          <h2 id="account-title">Add account</h2>
+          <form id="account-form">
+            <label>Server URL<input name="server" type="url" placeholder="https://files.example.org" required></label>
+            <label>Server alias (optional)<input name="alias" placeholder="Work" pattern="[^:]*"></label>
+            <label>Username<input name="username" autocomplete="username" placeholder="Username" required></label>
+            <label>App password<input name="password" type="password" autocomplete="new-password" placeholder="App password" required></label>
+            <button type="button" class="text-button" id="use-password">Use an app password instead</button>
+            <p class="hint">The password is stored in your system vault, or in a permissions-restricted config file when no vault is available. HTTP sends credentials and files without encryption.</p>
+            <div id="signin-wait"><span id="signin-message" role="status"></span> <button type="button" class="secondary" id="signin-cancel" hidden>Cancel sign-in</button></div>
+            <p id="account-error" role="alert"></p>
+            <div class="dialog-buttons">
+              <button type="button" id="remove-account-edit" class="secondary danger" hidden>Remove account</button>
+              <button type="button" class="secondary" id="cancel-edit">Cancel</button>
+              <button type="button" id="account-signin">Sign in with browser</button>
+              <button id="account-submit" type="submit">Add account</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog id="mapping-dialog" class="form-dialog" aria-labelledby="mapping-title">
+          <h2 id="mapping-title">Add sync folder</h2>
+          <form id="mapping-form">
+            <label>Account<select id="account-select" name="account" required></select></label>
+            <div class="folder-field">
+              <label for="remote-path">Remote folder</label>
+              <div class="path-picker">
+                <input id="remote-path" name="remotePath" placeholder="Account root">
+                <button id="pick-remote" type="button" class="secondary" aria-label="Browse remote folders" disabled>Browse</button>
+              </div>
+              <span class="hint">Starts at the account’s user folder. Use . for its root.</span>
+            </div>
+            <div class="folder-field">
+              <label for="local-path">Local folder</label>
+              <div class="path-picker">
+                <input id="local-path" name="local" placeholder="Choose a folder" required>
+                <button id="pick-folder" type="button" class="secondary" aria-label="Browse local folders">Browse</button>
+              </div>
+            </div>
+            <p id="mapping-note" hidden>Changed folders pause with fresh sync history. Review before resuming.</p>
+            <p id="mapping-error" role="alert"></p>
+            <div class="dialog-buttons">
+              <button type="button" id="remove-mapping-edit" class="secondary danger" hidden>Remove sync folder</button>
+              <button type="button" id="cancel-mapping" class="secondary">Cancel</button>
+              <button id="mapping-submit" type="submit">Add sync folder</button>
+            </div>
+          </form>
+        </dialog>
         <dialog id="folders-dialog" aria-labelledby="folders-title">
           <h2 id="folders-title">Choose folders to sync</h2>
           <p id="folders-scope"></p>
