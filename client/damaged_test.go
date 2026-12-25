@@ -65,8 +65,9 @@ func TestDamagedFolderDatabaseBlocksOnlyItsFolder(t *testing.T) {
 	r.check(runCLI([]string{"mappings"}))
 	_, errList := (Service{}).RemoteSubfolders(broken.ID, "")
 	_, errSelect := (Service{}).SaveFolderSelection(broken.ID, nil)
+	_, errEdit := saveMapping(ctx, broken.ID, r.a.ID, "moved", other)
 	for name, err := range map[string]error{
-		"edit":      saveMapping(ctx, broken.ID, r.a.ID, "moved", other),
+		"edit":      errEdit,
 		"list":      errList,
 		"selection": errSelect,
 		"trash":     (Service{}).TrashExcludedFolders(broken.ID, nil),

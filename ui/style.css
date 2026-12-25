@@ -129,6 +129,9 @@ h2 { margin: 0 0 2px; font-size: 16px; font-weight: 650; }
 form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
 label { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: 13px; font-weight: 600; }
 label:first-child { grid-column: span 2; }
+label[hidden] { display: none; }
+label:has(+ label[hidden]) { grid-column: 1 / -1; } /* short sign-in form: the alias takes the row */
+#signin-wait { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
 input, select, textarea {
   width: 100%; min-width: 0; height: 38px; padding: 0 11px;
   border: 1px solid var(--border); border-radius: var(--radius);

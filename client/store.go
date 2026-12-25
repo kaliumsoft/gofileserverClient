@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -464,10 +465,20 @@ func deleteCredential(id string) error {
 	return err
 }
 
+// serverURL parses the server address of an account.
+func serverURL(server string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(server))
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil, errors.New("server must use an absolute HTTP or HTTPS URL")
+	}
+	return u, nil
+}
+
 func saveAccount(ctx context.Context, id, server, username, password string, alias *string) error {
-	u, e := url.Parse(strings.TrimSpace(server))
-	if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return errors.New("server must use an absolute HTTP or HTTPS URL")
+	password = strings.TrimSpace(password) // a copied app password often carries a space or line break
+	u, e := serverURL(server)
+	if e != nil {
+		return e
 	}
 	if strings.TrimSpace(username) == "" || (password == "" && id == "") {
 		return errors.New("username and app password are required")
@@ -510,6 +521,10 @@ func saveAccount(ctx context.Context, id, server, username, password string, ali
 	defer cancel()
 	rows, e := propfind(check, davClient, a, []byte(password), root+"/", "0")
 	if e != nil {
+		var status *statusErr
+		if errors.As(e, &status) && status.code == http.StatusUnauthorized {
+			return fmt.Errorf("account verification failed: the server refused the user name or app password; the app password must belong to that user name: %w", e)
+		}
 		return fmt.Errorf("account verification failed: %w", e)
 	}
 	if len(rows) == 0 || rows[0].Href == "" {
@@ -588,7 +603,7 @@ func changeAccount(ctx context.Context, id string, next *Account, password strin
 		// Only syncs on this account's server block the change.
 		lock := serverLock(old.Server)
 		if !lock.TryLock() {
-			return errors.New("sync or account change in progress, retry when finished")
+			return errSyncRunning
 		}
 		defer lock.Unlock()
 		if next != nil && preserveAlias {
@@ -669,7 +684,8 @@ func changeAccount(ctx context.Context, id string, next *Account, password strin
 }
 
 func addMapping(ctx context.Context, accountID, remotePath, local string) error {
-	return saveMapping(ctx, "", accountID, remotePath, local)
+	_, err := saveMapping(ctx, "", accountID, remotePath, local)
+	return err
 }
 
 func replacementStatements(m Mapping, fresh, accountID, remote, local string) []storage.Statement {
@@ -681,50 +697,50 @@ func replacementStatements(m Mapping, fresh, accountID, remote, local string) []
 	return statements
 }
 
-func saveMapping(ctx context.Context, editing, accountID, remotePath, local string) error {
+func saveMapping(ctx context.Context, editing, accountID, remotePath, local string) (string, error) {
 	mappingMu.Lock()
 	defer mappingMu.Unlock()
 	// Adding a folder touches no running sync, so only edits wait, and only for their own folder.
 	if editing != "" {
 		unlock, err := tryLockMapping(editing)
 		if err != nil {
-			return err
+			return "", err
 		}
 		defer unlock()
 	}
 	abs, e := filepath.Abs(strings.TrimSpace(local))
 	if e != nil || strings.TrimSpace(local) == "" {
-		return errors.New("choose a valid local folder")
+		return "", errors.New("choose a valid local folder")
 	}
 	if info, er := os.Stat(abs); er == nil && !info.IsDir() {
-		return errors.New("local path is not a folder")
+		return "", errors.New("local path is not a folder")
 	}
 	if info, er := os.Lstat(abs); er == nil && info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("local sync folder cannot be a symbolic link")
+		return "", errors.New("local sync folder cannot be a symbolic link")
 	}
 	dataDir, e := mygo.App.Path(mygo.PathUserData)
 	if e != nil {
-		return e
+		return "", e
 	}
 	dataDir, e = filepath.Abs(dataDir)
 	if e != nil {
-		return e
+		return "", e
 	}
 	// Compare real locations: a symbolic link in any existing ancestor can point into app data.
 	realAbs, e := resolveExisting(abs)
 	if e != nil {
-		return e
+		return "", e
 	}
 	realData, e := resolveExisting(dataDir)
 	if e != nil {
-		return e
+		return "", e
 	}
 	if overlapsAny(dataDir, []string{abs}) || overlapsAny(realData, []string{realAbs}) {
-		return errors.New("local sync folder cannot contain or be inside app data")
+		return "", errors.New("local sync folder cannot contain or be inside app data")
 	}
 	all, e := mappings(ctx)
 	if e != nil {
-		return e
+		return "", e
 	}
 	var old *Mapping
 	for _, m := range all {
@@ -737,19 +753,19 @@ func saveMapping(ctx context.Context, editing, accountID, remotePath, local stri
 			other = m.Local
 		}
 		if overlapsAny(realAbs, []string{other}) {
-			return errors.New("local sync folders cannot overlap")
+			return "", errors.New("local sync folders cannot overlap")
 		}
 	}
 	acc, e := accounts(ctx)
 	if e != nil {
-		return e
+		return "", e
 	}
 	if editing != "" && old == nil {
-		return errors.New("sync folder not found")
+		return "", errors.New("sync folder not found")
 	}
 	if old != nil {
 		if err := old.historyErr(); err != nil {
-			return err // the edit would drop the exclusions
+			return "", err // the edit would drop the exclusions
 		}
 	}
 	var found *Account
@@ -759,33 +775,33 @@ func saveMapping(ctx context.Context, editing, accountID, remotePath, local stri
 		}
 	}
 	if found == nil {
-		return errors.New("account does not exist")
+		return "", errors.New("account does not exist")
 	}
 	remote, e := remoteFolderURL(*found, remotePath)
 	if e != nil {
-		return e
+		return "", e
 	}
 	id, e := newID()
 	if e != nil {
-		return e
+		return "", e
 	}
 	db, e := openDB(ctx)
 	if e != nil {
-		return e
+		return "", e
 	}
 	defer db.Close()
 	if old != nil {
 		if old.AccountID == accountID && old.Remote == remote && old.Local == abs {
-			return nil
+			return editing, nil
 		}
 		e = storage.Transaction(ctx, db, replacementStatements(*old, id, accountID, remote, abs))
 		if e == nil {
 			stopWatch(editing)
 		}
-		return e
+		return id, e
 	}
 	_, e = db.ExecContext(ctx, "INSERT INTO mappings(id,account_id,remote,local) VALUES(?,?,?,?)", id, accountID, remote, abs)
-	return e
+	return id, e
 }
 
 // resolveExisting resolves symbolic links in the longest existing prefix of p and re-appends the rest.

@@ -8,25 +8,40 @@ name=gofileserver-sync-$1-$arch
 
 rm -rf "dist/$name"
 mkdir -p "dist/$name"
+# The MyGo CLI at the version of go.mod. GOOS must not be set here, or go run builds the CLI itself for it.
+mygo_build() {
+  local mygo=github.com/egoist/mygo
+  go run "$mygo/cmd/mygo@$(go list -m -f '{{.Version}}' $mygo)" build -version "$(git describe --tags --always)" "$@"
+}
 if [[ $1 == macos ]]; then
   # The MyGo CLI makes one app for both processor types and signs it. That needs a Mac, so codesign stops the script elsewhere.
-  mygo=github.com/egoist/mygo
-  go run "$mygo/cmd/mygo@$(go list -m -f '{{.Version}}' $mygo)" build -platform darwin/universal -skip-dmg \
-    -version "$(git describe --tags --always)" -o "dist/$name"
+  mygo_build -platform darwin/universal -skip-dmg -o "dist/$name"
   mv "dist/$name"/darwin-universal/*.app "dist/$name/"
   rmdir "dist/$name/darwin-universal"
   codesign --verify --deep --strict "dist/$name"/*.app
   export GOOS=darwin COPYFILE_DISABLE=1 # tar would add a ._ file for every extended attribute
+elif [[ $1 == windows ]]; then
+  # Microsoft Defender reported programs without Windows resources as malware. The MyGo CLI adds an icon, version
+  # information and a manifest. It takes the names from mygo.json, so each program gets its own: the name also
+  # selects the folder of the web view's data, so it must be the name of the file.
+  identifier=$(python3 -c 'import json; print(json.load(open("mygo.json"))["identifier"])')
+  config=dist/$name.config # inside the module, so that mygo finds the package
+  for bin in gofileserver-sync gofileserver-sync-cli; do
+    rm -rf "$config"
+    mkdir "$config"
+    printf '{"name": "%s", "identifier": "%s", "publisher": "Kalium Software", "main": "gofileserverclient", "icon": "../../scripts/icon.png"}\n' \
+      "$bin" "$identifier" > "$config/mygo.json"
+    # mygo links with windowsgui, which gets no terminal, so commands need a program without it. The last -H wins.
+    subsystem=
+    if [[ $bin == *-cli ]]; then subsystem=-H=windows; fi
+    CGO_ENABLED=0 MYGO_LDFLAGS=$subsystem mygo_build -platform windows/amd64 -skip-installer -o "$PWD/$config/out" "$config"
+    mv "$config/out/windows-amd64/$bin.exe" "dist/$name/"
+  done
+  rm -r "$config"
+  export GOOS=windows GOARCH=$arch CGO_ENABLED=0
 else
   export GOOS=$1 GOARCH=$arch CGO_ENABLED=0
-  bin=gofileserver-sync
-  ldflags="-s -w"
-  if [[ $GOOS == windows ]]; then
-    # A program built with windowsgui gets no terminal, so commands need a second one without it.
-    go build -trimpath -ldflags="$ldflags" -o "dist/$name/$bin-cli.exe" .
-    bin+=.exe; ldflags+=" -H windowsgui"
-  fi
-  go build -trimpath -ldflags="$ldflags" -o "dist/$name/$bin" .
+  go build -trimpath -ldflags="-s -w" -o "dist/$name/gofileserver-sync" .
 fi
 cp LICENSE README.md "dist/$name/"
 

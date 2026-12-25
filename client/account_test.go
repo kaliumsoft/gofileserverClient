@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -184,6 +185,65 @@ func TestAccountAndFolderSelection(t *testing.T) {
 	}
 	if _, err := loadCredential(id); err == nil {
 		t.Fatal("credential retained")
+	}
+}
+
+// A secret store is found through the session bus. Without one, the tests keep
+// passwords in their temporary directory and leave the user's key ring alone.
+func TestMain(m *testing.M) {
+	os.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+	os.Exit(m.Run())
+}
+
+func TestPastedPasswordAndRefusedLogin(t *testing.T) {
+	isolateConfig(t)
+	ctx := context.Background()
+	const server = "https://files.example.org"
+	old := davClient
+	defer func() { davClient = old }()
+	davClient = &http.Client{Transport: mockDAV(func(w http.ResponseWriter, r *http.Request) {
+		if _, password, _ := r.BasicAuth(); password != "token" {
+			w.WriteHeader(401)
+			return
+		}
+		w.WriteHeader(207)
+		w.Write([]byte(`<multistatus xmlns="DAV:"><response><href>./</href></response></multistatus>`))
+	})}
+	var status *statusErr
+	err := addAccount(ctx, server, "alice", "wrong")
+	if !errors.As(err, &status) || status.code != 401 || !strings.Contains(err.Error(), "refused the user name or app password") {
+		t.Fatal(err)
+	}
+	if as, err := accounts(ctx); err != nil || len(as) != 0 {
+		t.Fatal(as, err)
+	}
+	if err := addAccount(ctx, server, "alice", " \t\r\n"); err == nil || err.Error() != "username and app password are required" {
+		t.Fatal(err)
+	}
+	if err := addAccount(ctx, server, "alice", "  token \r\n"); err != nil {
+		t.Fatal(err)
+	}
+	as, err := accounts(ctx)
+	if err != nil || len(as) != 1 {
+		t.Fatal(as, err)
+	}
+	id := as[0].ID
+	defer deleteCredential(id)
+	// A blank password in an edit keeps the stored one.
+	if err := (Service{}).EditAccount(id, server, "alice", "  ", "Home"); err != nil {
+		t.Fatal(err)
+	}
+	if password, err := loadCredential(id); err != nil || string(password) != "token" {
+		t.Fatalf("stored %q: %v", password, err)
+	}
+	if runtime.GOOS == "linux" {
+		name, err := credentialPath(id)
+		if err == nil {
+			_, err = os.Stat(name)
+		}
+		if err != nil {
+			t.Fatal("tests reached the key ring of the user:", err)
+		}
 	}
 }
 
