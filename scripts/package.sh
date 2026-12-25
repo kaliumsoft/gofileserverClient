@@ -8,14 +8,17 @@ name=gofileserver-sync-$1-$arch
 
 rm -rf "dist/$name"
 mkdir -p "dist/$name"
+# Shown at the bottom of the window.
+version=$(git describe --tags --always)
+info="-X gofileserverclient/client.version=$version -X gofileserverclient/client.commit=$(git rev-parse HEAD) -X gofileserverclient/client.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 # The MyGo CLI at the version of go.mod. GOOS must not be set here, or go run builds the CLI itself for it.
 mygo_build() {
   local mygo=github.com/egoist/mygo
-  go run "$mygo/cmd/mygo@$(go list -m -f '{{.Version}}' $mygo)" build -version "$(git describe --tags --always)" "$@"
+  go run "$mygo/cmd/mygo@$(go list -m -f '{{.Version}}' $mygo)" build -version "$version" "$@"
 }
 if [[ $1 == macos ]]; then
   # The MyGo CLI makes one app for both processor types and signs it. That needs a Mac, so codesign stops the script elsewhere.
-  mygo_build -platform darwin/universal -skip-dmg -o "dist/$name"
+  MYGO_LDFLAGS=$info mygo_build -platform darwin/universal -skip-dmg -o "dist/$name"
   mv "dist/$name"/darwin-universal/*.app "dist/$name/"
   rmdir "dist/$name/darwin-universal"
   codesign --verify --deep --strict "dist/$name"/*.app
@@ -34,14 +37,14 @@ elif [[ $1 == windows ]]; then
     # mygo links with windowsgui, which gets no terminal, so commands need a program without it. The last -H wins.
     subsystem=
     if [[ $bin == *-cli ]]; then subsystem=-H=windows; fi
-    CGO_ENABLED=0 MYGO_LDFLAGS=$subsystem mygo_build -platform windows/amd64 -skip-installer -o "$PWD/$config/out" "$config"
+    CGO_ENABLED=0 MYGO_LDFLAGS="$info $subsystem" mygo_build -platform windows/amd64 -skip-installer -o "$PWD/$config/out" "$config"
     mv "$config/out/windows-amd64/$bin.exe" "dist/$name/"
   done
   rm -r "$config"
   export GOOS=windows GOARCH=$arch CGO_ENABLED=0
 else
   export GOOS=$1 GOARCH=$arch CGO_ENABLED=0
-  go build -trimpath -ldflags="-s -w" -o "dist/$name/gofileserver-sync" .
+  go build -trimpath -ldflags="-s -w $info" -o "dist/$name/gofileserver-sync" .
 fi
 cp LICENSE README.md "dist/$name/"
 

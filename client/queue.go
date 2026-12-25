@@ -16,6 +16,7 @@ type syncJob struct {
 	account       Account
 	server        string
 	cancel        context.CancelFunc
+	done          chan struct{} // closed when the run has returned
 	missingAction string
 	again         bool // a change or a choice came in while this job ran
 	quick         bool // only the local file watcher asked for this run
@@ -31,11 +32,23 @@ type QueueState struct {
 
 type syncQueue struct {
 	sync.Mutex
+	base     context.Context // cancelled at app quit; nil while background sync never started
 	parallel bool
 	cpuLevel string
 	waiting  []*syncJob
 	running  map[string]*syncJob
 	status   map[string]SyncUpdate
+	// These two have their own locks: run holds the queue lock while it plans a retry or stops a watch.
+	background struct {
+		sync.Mutex
+		ctx      context.Context // of the watchers and automatic syncs; nil while background sync never started
+		watching map[string]mappingWatch
+	}
+	backoff struct {
+		sync.Mutex
+		failures map[string]int
+		timers   map[string]*time.Timer // the pending retry of each folder
+	}
 }
 
 var desktop = syncQueue{parallel: true, running: make(map[string]*syncJob), status: make(map[string]SyncUpdate)}
@@ -54,6 +67,16 @@ func (Service) SetParallel(enabled bool) error {
 	desktop.parallel = enabled
 	desktop.dispatch()
 	return nil
+}
+
+// TrayHideEnabled says whether closing or minimizing hides the window in the system tray; on by default.
+func (Service) TrayHideEnabled() (bool, error) {
+	value, ok, err := getSetting(context.Background(), "tray_hide")
+	return !ok || value == "true", err
+}
+
+func (Service) SetTrayHide(enabled bool) error {
+	return setSetting(context.Background(), "tray_hide", fmt.Sprint(enabled))
 }
 
 func (Service) Queue() QueueState {
@@ -178,8 +201,13 @@ func (q *syncQueue) dispatch() {
 		}
 		job := q.waiting[i]
 		q.waiting = slices.Delete(q.waiting, i, i+1)
-		ctx, cancel := context.WithCancel(context.Background())
+		base := q.base
+		if base == nil {
+			base = context.Background()
+		}
+		ctx, cancel := context.WithCancel(base)
 		job.cancel = cancel
+		job.done = make(chan struct{})
 		id := job.mapping.ID
 		q.running[id] = job
 		q.status[id] = SyncUpdate{id, "running", "Preparing sync…"}
@@ -189,6 +217,7 @@ func (q *syncQueue) dispatch() {
 }
 
 func (q *syncQueue) run(ctx context.Context, job *syncJob) {
+	defer close(job.done)
 	id := job.mapping.ID
 	var last time.Time
 	activity := func(detail string) {
@@ -293,6 +322,32 @@ func stopRunning(id string) {
 		}
 	}
 	desktop.dispatch()
+}
+
+// quitWait is how long quit waits for cancelled runs to remove their temporary files.
+const quitWait = 5 * time.Second
+
+// wait blocks until no run is left or limit has passed, and returns the number of runs left.
+func (q *syncQueue) wait(limit time.Duration) int {
+	timeout := time.After(limit)
+	for {
+		q.Lock()
+		left := len(q.running)
+		var done chan struct{}
+		for _, job := range q.running {
+			done = job.done
+			break
+		}
+		q.Unlock()
+		if left == 0 {
+			return 0
+		}
+		select {
+		case <-done:
+		case <-timeout:
+			return left
+		}
+	}
 }
 
 func (Service) MoveSync(id string, delta int) error {

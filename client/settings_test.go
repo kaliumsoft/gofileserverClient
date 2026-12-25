@@ -2,6 +2,23 @@ package client
 
 import "testing"
 
+func TestTrayHideSetting(t *testing.T) {
+	isolateConfig(t)
+	check := func(want bool) {
+		t.Helper()
+		if on, err := (Service{}).TrayHideEnabled(); err != nil || on != want {
+			t.Fatalf("tray hide: %v %v, want %v", on, err, want)
+		}
+	}
+	check(true) // never saved
+	for _, want := range []bool{false, true} {
+		if err := (Service{}).SetTrayHide(want); err != nil {
+			t.Fatal(err)
+		}
+		check(want)
+	}
+}
+
 func TestSettingsAreSaved(t *testing.T) {
 	isolateConfig(t)
 	desktop.Lock()

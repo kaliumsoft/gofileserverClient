@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -50,12 +49,6 @@ func checkServer(ctx context.Context, a Account, pwd []byte, target string) erro
 
 // maxServerRetry caps the backoff between retries of a folder that lost the server.
 const maxServerRetry = 30 * time.Minute
-
-var backoff = struct {
-	sync.Mutex
-	failures map[string]int
-	timers   map[string]*time.Timer // the pending retry of each folder
-}{failures: map[string]int{}, timers: map[string]*time.Timer{}}
 
 // errServerDown marks a 502, 503 or 504 answer: the server or its proxy is restarting or overloaded.
 var errServerDown = errors.New("server temporarily unavailable")
@@ -129,7 +122,7 @@ type netReader struct {
 
 func (n netReader) Read(p []byte) (int, error) {
 	count, err := n.r.Read(p)
-	if err != nil && err != io.EOF {
+	if err != nil && !errors.Is(err, io.EOF) {
 		err = &url.Error{Op: "Read", URL: n.target, Err: err}
 	}
 	return count, err
@@ -138,29 +131,32 @@ func (n netReader) Read(p []byte) (int, error) {
 // scheduleRetry queues the folder again after a backoff that doubles per failure (2, 4, 8 ... 30 min).
 // It returns the delay so the UI can show it.
 func scheduleRetry(id string) time.Duration {
-	backoff.Lock()
-	defer backoff.Unlock()
-	n := backoff.failures[id]
-	backoff.failures[id] = n + 1
+	desktop.backoff.Lock()
+	defer desktop.backoff.Unlock()
+	if desktop.backoff.failures == nil {
+		desktop.backoff.failures, desktop.backoff.timers = map[string]int{}, map[string]*time.Timer{}
+	}
+	n := desktop.backoff.failures[id]
+	desktop.backoff.failures[id] = n + 1
 	delay := serverReachRetry
 	for i := 0; i < n && delay < maxServerRetry; i++ {
 		delay *= 2
 	}
 	delay = min(delay, maxServerRetry)
-	if old := backoff.timers[id]; old != nil {
+	if old := desktop.backoff.timers[id]; old != nil {
 		old.Stop() // a run that started for another reason failed too; one retry is enough
 	}
-	backoff.timers[id] = time.AfterFunc(delay, func() { syncMappingByID(id) })
+	desktop.backoff.timers[id] = time.AfterFunc(delay, func() { syncMappingByID(id) })
 	return delay
 }
 
 // clearBackoff resets the failure count after a successful sync and drops the pending retry.
 func clearBackoff(id string) {
-	backoff.Lock()
-	defer backoff.Unlock()
-	if timer := backoff.timers[id]; timer != nil {
+	desktop.backoff.Lock()
+	defer desktop.backoff.Unlock()
+	if timer := desktop.backoff.timers[id]; timer != nil {
 		timer.Stop()
 	}
-	delete(backoff.timers, id)
-	delete(backoff.failures, id)
+	delete(desktop.backoff.timers, id)
+	delete(desktop.backoff.failures, id)
 }

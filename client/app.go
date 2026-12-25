@@ -161,6 +161,7 @@ func Run(web fs.FS) {
 			win.Restore()
 			win.Show() // also focuses
 		})
+		startTray(win)
 		startBackgroundSync()
 	})
 	if err := mygo.App.Run(); err != nil {

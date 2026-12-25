@@ -77,6 +77,45 @@ func (Service) ResolveConflicts(mappingID string, paths []string, action string)
 	return err
 }
 
+// PendingResolutions returns the chosen action of each path that no sync has applied yet.
+func (Service) PendingResolutions(mappingID string) map[string]string {
+	decided := pendingResolutions(mappingID)
+	out := make(map[string]string, len(decided))
+	for p, d := range decided {
+		out[p] = d.action
+	}
+	return out
+}
+
+// ackPrefix starts the key in a mapping's state table that holds the acknowledged reason of one path.
+const ackPrefix = "ack:"
+
+// AcknowledgeProblems hides the "not synced" messages of these paths for as long as their text is reason.
+// The next sync still tries the paths again.
+func (Service) AcknowledgeProblems(mappingID string, paths []string, reason string) error {
+	if mappingID == "" || len(paths) == 0 {
+		return errors.New("mapping ID and paths required")
+	}
+	// A conflict needs a decision, so it cannot be hidden.
+	if !strings.HasPrefix(reason, notSyncedPrefix) {
+		return errors.New("only paths that could not be synced can be acknowledged")
+	}
+	ctx := context.Background()
+	db, err := openMappingDB(ctx, mappingID)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	statements := make([]storage.Statement, 0, len(paths))
+	for _, p := range paths {
+		statements = append(statements, storage.Statement{
+			SQL:  "INSERT OR REPLACE INTO state(key,value) SELECT ?,reason FROM conflicts WHERE mapping_id=? AND path=? AND reason=?",
+			Args: []any{ackPrefix + p, mappingID, p, reason},
+		})
+	}
+	return storage.Transaction(ctx, db, statements)
+}
+
 func pendingResolutions(mappingID string) map[string]decision {
 	resolutionsMu.Lock()
 	defer resolutionsMu.Unlock()
@@ -156,7 +195,7 @@ func applyResolution(ctx context.Context, db *sql.DB, c *http.Client, a Account,
 
 	case d.action == resolveKeepLocal:
 		options.logf("resolve %s: upload local", rel)
-		etag, sent, err := upload(ctx, c, a, pwd, r.URL, p, r.ETag, options.transfer("Uploading", rel, 1, 1, before.size))
+		etag, sent, err := upload(ctx, c, a, pwd, r.URL, p, r.ETag, d.hash, options.transfer("Uploading", rel, 1, 1, before.size))
 		if err != nil {
 			return err
 		}
@@ -179,8 +218,10 @@ func applyResolution(ctx context.Context, db *sql.DB, c *http.Client, a Account,
 		return err
 	}
 	incoming := incomingFile.Name()
-	incomingFile.Close()
 	defer os.Remove(incoming)
+	if err := incomingFile.Close(); err != nil {
+		return fmt.Errorf("close temporary download file: %w", err)
+	}
 	options.logf("resolve %s: download remote", rel)
 	received, err := download(ctx, c, a, pwd, r.URL, incoming, r.ETag, nil, options.transfer("Downloading", rel, 1, 1, -1))
 	if err != nil {
@@ -198,10 +239,11 @@ func applyResolution(ctx context.Context, db *sql.DB, c *http.Client, a Account,
 		// The trash keeps the local version, so a wrong click can be undone.
 		options.logf("resolve %s: move local to trash", rel)
 		if err := trashItem(p); err != nil {
+			// %v on purpose: with %w, reasonFor would show only the cause and drop this text.
 			return fmt.Errorf("local file could not be moved to trash: %v", err)
 		}
 		if err := os.Rename(incoming, p); err != nil {
-			return err
+			return fmt.Errorf("replace local file with download: %w", err)
 		}
 		return saveTransfer(ctx, db, mappingID, rel, r.ETag, received)
 	}
@@ -211,14 +253,16 @@ func applyResolution(ctx context.Context, db *sql.DB, c *http.Client, a Account,
 	}
 	options.logf("resolve %s: keep local as %s", rel, filepath.Base(copyPath))
 	if err := os.Rename(p, copyPath); err != nil {
+		// Still the empty file reserved above: if removal fails, only that stays behind.
 		_ = os.Remove(copyPath)
-		return err
+		return fmt.Errorf("move local file to conflict copy: %w", err)
 	}
 	if err := os.Rename(incoming, p); err != nil {
 		if rerr := os.Rename(copyPath, p); rerr != nil {
+			// %v on purpose: with %w, reasonFor would not say where the local file is now.
 			return fmt.Errorf("keep both failed (%v) and local file could not be restored from %s: %v", err, copyPath, rerr)
 		}
-		return err
+		return fmt.Errorf("keep both: put download in place, local file restored: %w", err)
 	}
 	return saveTransfer(ctx, db, mappingID, rel, r.ETag, received)
 }

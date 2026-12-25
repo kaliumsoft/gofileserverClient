@@ -17,17 +17,18 @@
       </header>
       <div class="top-bar">
       <nav class="tabs" role="tablist" aria-label="Sections">
-        <button type="button" class="tab" role="tab" data-tab="activity" aria-selected="true">Activity</button>
-        <button type="button" class="tab" role="tab" data-tab="search" aria-selected="false">Search</button>
-        <button type="button" class="tab" role="tab" data-tab="settings" aria-selected="false">Settings</button>
-        <button type="button" class="tab" role="tab" data-tab="messages" aria-selected="false">Messages</button>
+        <button type="button" class="tab" role="tab" data-tab="activity" aria-controls="panel-activity" aria-selected="true">Activity<span class="tab-dot" aria-hidden="true" hidden></span><span class="visually-hidden"></span></button>
+        <button type="button" class="tab" role="tab" data-tab="search" aria-controls="panel-search" aria-selected="false">Search</button>
+        <button type="button" class="tab" role="tab" data-tab="settings" aria-controls="panel-settings" aria-selected="false">Settings<span class="tab-dot" aria-hidden="true" hidden></span><span class="visually-hidden"></span></button>
+        <button type="button" class="tab" role="tab" data-tab="messages" aria-controls="panel-messages" aria-selected="false">Conflicts<span class="tab-dot" aria-hidden="true" hidden></span><span class="visually-hidden"></span></button>
+        <button type="button" class="tab" role="tab" data-tab="about" aria-controls="panel-about" aria-selected="false">About</button>
       </nav>
       <pre id="status" role="status" aria-live="polite" tabindex="0"></pre>
       </div>
       <div class="tab-panel" id="panel-activity" role="tabpanel">
       <section>
-        <div class="section-heading"><div><h2>Sync activity</h2><p>All sync folders. Change folders in Settings.</p></div></div>
-        <div id="mapping-list" class="mapping-list"></div>
+        <div class="section-heading"><div><h2>Sync activity</h2><p>What each sync folder is doing now. Add or change folders in Settings.</p></div></div>
+        <div id="mapping-list" class="mapping-list"><p class="empty">Loading…</p></div>
         <div class="folder-actions">
           <button id="sync-now" type="button">Force sync all</button>
           <button id="stop-all" type="button" class="secondary" disabled>Stop all</button>
@@ -38,9 +39,10 @@
       </div>
       <div class="tab-panel" id="panel-search" role="tabpanel" hidden>
       <section>
-        <div class="section-heading"><div><h2>Search</h2><p>Finds files and folders on your servers by name, also those that are not on this device.</p></div></div>
+        <div class="section-heading"><div><h2>Search your servers</h2><p>Finds files and folders by name, also those that are not on this device.</p></div></div>
+        <label for="search-term">Name of a file or folder</label>
         <form id="search-form" class="path-picker" role="search">
-          <input id="search-term" type="search" aria-label="Name of a file or folder" placeholder="Part of a file or folder name" pattern=".*\S.*" required>
+          <input id="search-term" type="search" placeholder="Part of a file or folder name" pattern=".*\S.*" required>
           <button id="search-submit" type="submit">Search</button>
         </form>
         <div id="search-results"></div>
@@ -48,39 +50,10 @@
       </div>
       <div class="tab-panel" id="panel-settings" role="tabpanel" hidden>
       <section>
-        <div class="section-heading"><div><h2>Settings</h2><p>Accounts, options, and exclusions. Changes apply on the next sync.</p></div></div>
+        <div class="section-heading"><div><h2>Settings</h2><p>Add an account, then choose folders to sync. Changes apply on the next sync.</p></div></div>
         <p id="settings-status" class="settings-status" role="status" aria-live="polite"></p>
         <section class="subsection">
-          <div class="section-heading"><div><h2>Sync folders</h2><p>Remote path starts at the selected account’s user folder. Use . for its root. Exclusions apply to both local and remote files.</p></div></div>
-          <div id="settings-mapping-list" class="mapping-list"></div>
-          <details id="mapping-details" class="add-panel"><summary>Add sync folder</summary>
-          <form id="mapping-form">
-            <label>Account<select id="account-select" name="account" required></select></label>
-            <div class="folder-field">
-              <label for="remote-path">Remote folder</label>
-              <div class="path-picker">
-                <input id="remote-path" name="remotePath" placeholder="Account root">
-                <button id="pick-remote" type="button" class="secondary" aria-label="Browse remote folders" disabled>Browse</button>
-              </div>
-            </div>
-            <div class="folder-field">
-              <label for="local-path">Local folder</label>
-              <div class="path-picker">
-                <input id="local-path" name="local" placeholder="Choose a folder" required>
-                <button id="pick-folder" type="button" class="secondary" aria-label="Browse local folders">Browse</button>
-              </div>
-            </div>
-            <button id="mapping-submit" type="submit">Add sync folder</button>
-            <button type="button" id="cancel-mapping" class="secondary" hidden>Cancel</button>
-            <button type="button" id="remove-mapping-edit" class="secondary" hidden>Remove sync folder</button>
-            <span id="mapping-note" hidden>Changed folders pause with fresh sync history. Review before resuming.</span>
-            <span id="mapping-error" role="alert"></span>
-          </form>
-          </details>
-        </section>
-        <section class="subsection">
-          <div class="section-heading"><div><h2>Server account</h2><p>Sign in with your browser, or use an app password. The password is stored in your system vault, or in a permissions-restricted config file when no vault is available. HTTP sends credentials and files without encryption.</p></div></div>
-          <div id="account-list" class="mapping-list"></div>
+          <div class="section-heading"><div><h3>Accounts</h3><p>Connect a server: sign in with your browser, or use an app password.</p><p>The password is stored in your system vault, or in a permissions-restricted config file when no vault is available. HTTP sends credentials and files without encryption.</p></div></div>
           <details id="account-details" class="add-panel"><summary>Add account</summary>
           <form id="account-form">
             <label>Server URL<input name="server" type="url" placeholder="https://files.example.org" required></label>
@@ -94,34 +67,86 @@
             <div id="signin-wait"><span id="signin-message" role="status"></span> <button type="button" class="secondary" id="signin-cancel" hidden>Cancel sign-in</button></div>
           </form>
           </details>
+          <div id="account-list" class="mapping-list"></div>
         </section>
+        <section class="subsection">
+          <div class="section-heading"><div><h3>Sync folders</h3><p>Each one pairs a folder on a server with a folder on this device.</p></div></div>
+          <details id="mapping-details" class="add-panel"><summary>Add sync folder</summary>
+          <form id="mapping-form">
+            <label>Account<select id="account-select" name="account" required></select></label>
+            <div class="folder-field">
+              <label for="remote-path">Remote folder</label>
+              <div class="path-picker">
+                <input id="remote-path" name="remotePath" placeholder="Account root">
+                <button id="pick-remote" type="button" class="secondary" aria-label="Browse remote folders" disabled>Browse</button>
+              </div>
+              <span class="hint">Starts at the account’s user folder. Use . for its root.</span>
+            </div>
+            <div class="folder-field">
+              <label for="local-path">Local folder</label>
+              <div class="path-picker">
+                <input id="local-path" name="local" placeholder="Choose a folder" required>
+                <button id="pick-folder" type="button" class="secondary" aria-label="Browse local folders">Browse</button>
+              </div>
+            </div>
+            <button id="mapping-submit" type="submit">Add sync folder</button>
+            <button type="button" id="cancel-mapping" class="secondary" hidden>Cancel</button>
+            <button type="button" id="remove-mapping-edit" class="secondary danger" hidden>Remove sync folder</button>
+            <span id="mapping-note" hidden>Changed folders pause with fresh sync history. Review before resuming.</span>
+            <span id="mapping-error" role="alert"></span>
+          </form>
+          </details>
+          <div id="settings-mapping-list" class="mapping-list"></div>
+        </section>
+        <fieldset class="sync-settings">
+          <legend>Sync options</legend>
+          <label><input id="parallel" type="checkbox"> Run different servers in parallel</label>
+          <label>CPU use<select id="cpu-level"><option value="low">Low (25%)</option><option value="normal">Normal (50%)</option><option value="high">High (80%)</option></select></label>
+          <p>Folders on the same server sync one at a time.</p>
+          <p>Global exclusions are name rules for files that never sync, in any folder.</p>
+          <button type="button" class="secondary" id="global-rules">Edit global exclusions</button>
+        </fieldset>
         <fieldset class="sync-settings">
           <legend>Appearance</legend>
           <label>Theme<select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
           <label>Palette<select id="palette-select"><option value="mint">Mint</option><option value="kalium">Kalium</option></select></label>
-        </fieldset>
-        <fieldset class="sync-settings">
-          <legend>Sync settings</legend>
-          <label><input id="parallel" type="checkbox"> Run different servers in parallel</label>
-          <label>CPU use<select id="cpu-level"><option value="low">Low (25%)</option><option value="normal">Normal (50%)</option><option value="high">High (80%)</option></select></label>
-          <p>Folders on the same server sync one at a time.</p>
-          <button type="button" class="secondary" id="global-rules">Global exclusions</button>
+          <label title="Closing or minimizing the window keeps GoFileServer Sync running in the system tray"><input id="tray-hide" type="checkbox"> Minimize and close to system tray</label>
         </fieldset>
       </section>
       </div>
       <div class="tab-panel" id="panel-messages" role="tabpanel" hidden>
       <section>
-        <div class="section-heading"><div><h2>Conflicts</h2><p>Files needing review stay in place on both sides.</p></div></div>
-        <ul id="conflict-list" class="conflict-list">No conflicts.</ul>
+        <div class="section-heading"><div><h2>Conflicts and sync problems</h2><p>Files needing review stay in place on both sides. A choice applies at the next sync.</p></div></div>
+        <dl id="conflict-help" class="conflict-help" hidden></dl>
+        <ul id="conflict-list" class="conflict-list"><li class="empty">Loading…</li></ul>
+      </section>
+      </div>
+      <div class="tab-panel" id="panel-about" role="tabpanel" hidden>
+      <section>
+        <div class="section-heading"><div><h2>About</h2><p>GoFileServer Sync keeps folders on this device and on your servers in sync.</p></div></div>
+        <dl class="conflict-help">
+          <dt>Version</dt><dd id="about-version">unknown</dd>
+          <dt>Commit</dt><dd id="about-commit">unknown</dd>
+          <dt>Built (UTC)</dt><dd id="about-date">unknown</dd>
+        </dl>
+        <div class="folder-actions">
+          <button id="check-update" type="button">Check for updates</button>
+          <span class="hint">Only when you click, this asks GitHub for the list of released versions.</span>
+        </div>
+        <p id="update-status" class="settings-status" role="status" aria-live="polite"></p>
+        <section class="subsection">
+          <div class="section-heading"><div><h3>Servers</h3><p>What the server of each account says it runs. Asked when you open this tab.</p></div></div>
+          <div id="server-versions" aria-live="polite"></div>
+        </section>
       </section>
       </div>
         <dialog id="folders-dialog" aria-labelledby="folders-title">
           <h2 id="folders-title">Choose folders to sync</h2>
           <p id="folders-scope"></p>
-          <p>Only files in the top folder are listed. Unticked files and folders are skipped on both sides and keep their local copies. Files in subfolders follow their folder’s tick.</p>
+          <p>Ticked items sync. Unticked files and folders are skipped on both sides and keep their local copies. Only files in the top folder are listed; files in subfolders follow their folder’s tick.</p>
           <div id="folders-tree" class="folder-tree"></div>
           <p id="folders-error" role="alert"></p>
-          <div class="path-picker">
+          <div class="dialog-buttons">
             <button type="button" class="secondary" id="folders-cancel" autofocus>Cancel</button>
             <button type="button" id="folders-save">Save selection</button>
           </div>
@@ -132,7 +157,7 @@
           <button type="button" id="remote-up" class="secondary">Up one level</button>
           <p id="remote-message" role="status"></p>
           <div id="remote-folders"></div>
-          <div class="path-picker">
+          <div class="dialog-buttons">
             <button type="button" id="remote-cancel" class="secondary">Cancel</button>
             <button type="button" id="remote-select">Use this folder</button>
           </div>
@@ -147,8 +172,10 @@
               <p id="remove-account-note">This includes files that are not on the server yet.</p>
             </fieldset>
             <p id="remove-error" role="alert"></p>
-            <button type="button" class="secondary" id="keep-account" autofocus>Cancel</button>
-            <button type="button" id="confirm-remove">Remove account</button>
+            <div class="dialog-buttons">
+              <button type="button" class="secondary" id="keep-account" autofocus>Cancel</button>
+              <button type="button" class="danger" id="confirm-remove">Remove account</button>
+            </div>
           </dialog>
           <dialog id="remove-mapping" aria-labelledby="remove-mapping-question">
             <p id="remove-mapping-question"></p>
@@ -160,8 +187,10 @@
               <p id="remove-mapping-note">This includes files that are not on the server yet.</p>
             </fieldset>
             <p id="remove-mapping-error" role="alert"></p>
-            <button type="button" class="secondary" id="keep-mapping" autofocus>Cancel</button>
-            <button type="button" id="confirm-remove-mapping">Remove sync folder</button>
+            <div class="dialog-buttons">
+              <button type="button" class="secondary" id="keep-mapping" autofocus>Cancel</button>
+              <button type="button" class="danger" id="confirm-remove-mapping">Remove sync folder</button>
+            </div>
           </dialog>
           <dialog id="trash-excluded" aria-labelledby="trash-excluded-question">
             <p id="trash-excluded-question"></p>
@@ -174,7 +203,7 @@
             <p id="trash-excluded-error" role="alert"></p>
             <div class="dialog-buttons">
               <button type="button" class="secondary" id="keep-excluded" autofocus>Cancel</button>
-              <button type="button" id="confirm-excluded">Apply</button>
+              <button type="button" id="confirm-excluded">Apply choice</button>
             </div>
           </dialog>
         <dialog id="missing-dialog" aria-labelledby="missing-title">
@@ -185,9 +214,9 @@
           <div class="missing-actions">
             <button type="button" id="missing-download" autofocus>Download again</button>
             <button type="button" id="missing-ignore" class="secondary">Ignore until restart</button>
-            <button type="button" id="missing-remove" class="secondary">Remove from server…</button>
+            <button type="button" id="missing-remove" class="secondary danger">Remove from server…</button>
             <button type="button" id="missing-back" class="secondary" hidden>Go back</button>
-            <button type="button" id="missing-confirm" hidden>Confirm removal</button>
+            <button type="button" id="missing-confirm" class="danger" hidden>Confirm removal</button>
           </div>
           <p id="missing-error" role="alert"></p>
         </dialog>
@@ -198,7 +227,7 @@
           <details id="inherited"><summary>Inherited global rules</summary><pre></pre></details>
           <label>Rules<textarea id="rules" rows="10" spellcheck="false"></textarea></label>
           <p role="alert" id="rules-error"></p>
-          <div class="path-picker">
+          <div class="dialog-buttons">
             <button type="button" class="secondary" id="rules-cancel">Cancel</button>
             <button type="button" id="rules-save">Save exclusions</button>
           </div>
@@ -206,6 +235,6 @@
       <footer>Protected by conditional WebDAV requests · Credentials kept in your system vault or a private file</footer>
     </main>
     <script type="module" src="main.js"></script>
-  <div id="debug-stats" class="debug-stats" aria-hidden="true"></div>
+  <div id="debug-stats" class="debug-stats" aria-hidden="true"><span id="live-stats"></span><span id="build-info"></span></div>
   </body>
 </html>

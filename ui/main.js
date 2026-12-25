@@ -6,6 +6,9 @@ document.addEventListener("click", () => {
   document.querySelectorAll(".mapping-menu").forEach((menu) => { menu.hidden = true; });
 });
 const call = (method, ...args) => mygo.call(`Service.${method}`, ...args);
+const el = (tag, className, textContent = "") => Object.assign(document.createElement(tag), { className, textContent });
+
+const accountName = (account) => [account.alias, `${account.username} @ ${account.server}`].filter(Boolean).join(" · ");
 
 const accountForm = $("#account-form");
 let editing;
@@ -58,7 +61,8 @@ async function signIn() {
     await refresh();
   } catch (error) {
     showSigningIn(false);
-    if (signInCanceled) setStatus("Sign-in canceled.");
+    // Only the message reaches JS; this prefix (client/login_flow.go) marks a password to revoke, which must stay visible.
+    if (signInCanceled && !String(error.message ?? error).includes("the server issued an app password that was not saved")) setStatus("Sign-in canceled.");
     else showError(error);
     $("#account-signin").focus();
   }
@@ -70,6 +74,7 @@ function editAccount(account) {
   cancelSignIn();
   editing = account;
   $("#account-details").open = Boolean(account);
+  $("#account-details > summary").textContent = account ? "Edit account" : "Add account";
   accountForm.reset();
   showPasswordFields(Boolean(account));
   accountForm.elements.password.required = !account;
@@ -166,7 +171,7 @@ function setStatus(text = "", isError = false) {
 // The "Error:" word marks an error for people who cannot tell the color.
 function showError(error) { setStatus("Error: " + (error.message ?? error), true); }
 
-// Tabs: Activity, Search, Settings, Messages. Only one panel is shown at a time.
+// Tabs: Activity, Search, Settings, Conflicts, About. Only one panel is shown at a time.
 function showTab(name) {
   setStatus();
   for (const tab of document.querySelectorAll(".tab")) {
@@ -174,13 +179,41 @@ function showTab(name) {
     tab.setAttribute("aria-selected", String(on));
     $("#panel-" + tab.dataset.tab).hidden = !on;
   }
+  if (name === "about") showServerVersions();
 }
 document.querySelectorAll(".tab").forEach((tab) => { tab.onclick = () => showTab(tab.dataset.tab); });
 showTab("activity");
 
+// Asked each time the About tab opens. Only the newest request may write.
+let versionRequest = 0;
+async function showServerVersions() {
+  const request = ++versionRequest;
+  const box = $("#server-versions");
+  try {
+    const accounts = await call("Accounts");
+    if (request !== versionRequest) return;
+    if (!accounts.length) return box.replaceChildren(el("p", "empty", "No accounts yet. Add one in Settings."));
+    const cells = new Map(accounts.map((account) => [account.id, el("dd", "", "Checking…")]));
+    const list = el("dl", "conflict-help");
+    list.append(...accounts.flatMap((account) => [el("dt", "", accountName(account)), cells.get(account.id)]));
+    box.replaceChildren(list);
+    const versions = await call("ServerVersions").catch((error) => accounts.map(({ id }) => ({ accountId: id, error: error.message ?? String(error) })));
+    if (request !== versionRequest) return;
+    for (const { accountId, version, error } of versions) {
+      const cell = cells.get(accountId);
+      if (!cell) continue; // added while the servers were asked
+      cell.textContent = error || version;
+      cell.classList.toggle("has-error", Boolean(error));
+    }
+  } catch (error) {
+    if (request === versionRequest) box.replaceChildren(el("p", "load-error", "Error: " + (error.message ?? error)));
+  }
+}
+
 function editMapping(mapping) {
   editingMapping = mapping;
   $("#mapping-details").open = Boolean(mapping);
+  $("#mapping-details > summary").textContent = mapping ? "Edit sync folder" : "Add sync folder";
   mappingForm.reset();
   $("#mapping-error").textContent = "";
   $("#cancel-mapping").hidden = $("#mapping-note").hidden = !mapping;
@@ -259,12 +292,24 @@ function reviewMissing(mapping) {
   missingDialog.showModal();
 }
 
+// The red dot on a tab says that something there waits for the user.
+function markTab(name, count) {
+  const tab = $(`.tab[data-tab="${name}"]`);
+  tab.querySelector(".tab-dot").hidden = !count;
+  tab.querySelector(".visually-hidden").textContent = count ? `${count} item${count === 1 ? " needs" : "s need"} attention` : "";
+}
+
 async function refresh() {
   const request = ++refreshID;
   const [accounts, mappings, conflicts, queue] = await Promise.all([
     call("Accounts"), call("Mappings"), call("Conflicts"), call("Queue"),
   ]);
+  // Choices no sync has applied yet, by mapping ID and path.
+  const queued = new Map(await Promise.all([...new Set(conflicts.map((c) => c.mappingId))].map(
+    async (id) => [id, await call("PendingResolutions", id)])));
   if (request !== refreshID) return;
+  // Conflicts with two versions and no queued choice yet: these wait for the user.
+  const undecided = conflicts.filter((c) => !c.reason.startsWith("not synced: ") && !Object.hasOwn(queued.get(c.mappingId), c.path));
   $("#parallel").checked = queue.parallel;
   $("#cpu-level").value = queue.cpuLevel;
   if (editing && !accounts.some(a => a.id === editing.id)) editAccount();
@@ -274,7 +319,7 @@ async function refresh() {
   select.replaceChildren(...accounts.map((account) => {
     const option = document.createElement("option");
     option.value = account.id;
-    option.textContent = [account.alias, `${account.username} @ ${account.server}`].filter(Boolean).join(" · ");
+    option.textContent = accountName(account);
     return option;
   }));
   if (accounts.some(a => a.id === selected)) select.value = selected;
@@ -286,14 +331,14 @@ async function refresh() {
     const row = document.createElement("div");
     row.className = "mapping";
     const name = document.createElement("span");
-    name.textContent = [account.alias, `${account.username} @ ${account.server}`].filter(Boolean).join(" · ");
+    name.textContent = accountName(account);
     const actions = document.createElement("div");
     const edit = document.createElement("button");
     edit.className = "secondary";
     edit.textContent = "Edit";
     edit.onclick = () => editAccount(account);
     const remove = document.createElement("button");
-    remove.className = "text-button";
+    remove.className = "secondary danger";
     remove.textContent = "Remove";
     remove.onclick = () => {
       const dialog = $("#remove-account");
@@ -329,6 +374,11 @@ async function refresh() {
     row.append(name, actions);
     return row;
   }));
+  if (!accounts.length) $("#account-list").replaceChildren(el("p", "empty", "No accounts yet. Use “Add account” to connect a server."));
+  // Keep earlier search results: only the note is replaced.
+  if (!$("#search-results > div")) $("#search-results").replaceChildren(el("p", "empty", accounts.length
+    ? "No search yet. Type part of a name and press Search."
+    : "Search needs an account. Add one in Settings."));
   const rank = mapping => {
     const state = queue.jobs[mapping.id]?.state;
     if (state === "running" || state === "stopping") return -1;
@@ -358,7 +408,7 @@ async function refresh() {
     };
     local.textContent = mapping.local;
     const localLine = document.createElement("span");
-    localLine.append("Local Path: ", local);
+    localLine.append("Local folder: ", local);
     const job = queue.jobs[mapping.id];
     const position = queue.waiting.indexOf(mapping.id);
     const busy = Number.isFinite(rank(mapping));
@@ -367,9 +417,25 @@ async function refresh() {
     const progress = document.createElement("div");
     if (activity) progress.id = "progress-" + mapping.id;
     progress.className = "job-progress";
-    renderProgress(progress, mapping.error || (mapping.paused ? "Paused" : position >= 0
-      ? `Waiting · ${position + 1} of ${queue.waiting.length}` : job?.message || "Not synced yet"), Boolean(broken) || job?.state === "error");
-    details.append(remote, localLine, ...(activity || broken ? [progress] : []));
+    renderProgress(progress, mapping.error || (mapping.paused ? "Nothing runs until you resume it from the ⋯ menu." : position >= 0
+      ? `Position ${position + 1} of ${queue.waiting.length} in the queue` : job?.message || "Not synced yet"), Boolean(broken) || job?.state === "error");
+    // Both lists use the same word for the same state.
+    const [state, tone] = broken ? ["Error", "error"] : mapping.paused ? ["Paused"] : position >= 0 ? ["Waiting"] : busy ? ["Syncing"]
+      : job?.state === "error" ? ["Error", "error"] : job?.state === "missing" ? ["Needs your decision", "warn"]
+      : job?.state === "offline" ? ["Retrying", "warn"] : [""];
+    details.append(remote, localLine, ...(activity || state === "Error" ? [progress] : []));
+    if (activity && undecided.some((c) => c.mappingId === mapping.id)) {
+      const open = el("button", "text-button", "Open Conflicts to choose what to keep.");
+      open.type = "button";
+      open.onclick = () => {
+        const tab = $('.tab[data-tab="messages"]');
+        tab.click();
+        tab.focus(); // the pressed button is hidden with its panel
+      };
+      details.prepend(el("span", "badge warn waiting", "Waiting for your input"), open);
+    }
+    if (state) details.prepend(el("span", `badge ${tone ?? ""}`, state));
+    row.dataset.state = state;
     const pause = document.createElement("button");
     pause.type = "button";
     pause.className = "menu-item";
@@ -382,7 +448,7 @@ async function refresh() {
       catch (error) { showError(error); }
     });
     const exclusions = document.createElement("button");
-    exclusions.className = "text-button job-rules";
+    exclusions.className = "secondary job-rules";
     exclusions.disabled = Boolean(broken);
     exclusions.title = broken || "Files and folders that never sync";
     exclusions.textContent = `Folder exclusions (${mapping.exclusions?.length ?? 0})`;
@@ -394,7 +460,7 @@ async function refresh() {
     const missing = job?.state === "missing";
     const offline = job?.state === "offline";
     sync.textContent = missing ? "Review" : busy ? "Stop" : offline ? "Retry now" : "Force sync";
-    sync.className = "sync-folder";
+    sync.className = missing ? "sync-folder" : "sync-folder secondary"; // filled only when a decision waits
     sync.disabled = job?.state === "ignored" || job?.state === "stopping" || ((mapping.paused || Boolean(broken)) && !busy);
     sync.title = sync.disabled ? broken || (mapping.paused ? "Paused. Resume first." : job?.state === "ignored" ? "Ignored until restart" : "Stopping…") : "";
     sync.setAttribute("aria-label", `${sync.textContent} ${mapping.local}`);
@@ -407,7 +473,7 @@ async function refresh() {
     if (position >= 0 && !activity) {
       for (const [label, delta] of [["Up", -1], ["Down", 1]]) {
         const move = document.createElement("button");
-        move.textContent = label;
+        move.textContent = "Move " + label.toLowerCase();
         move.className = "secondary";
         move.setAttribute("aria-label", `Move ${mapping.local} ${label.toLowerCase()}`);
         move.disabled = position + delta < 0 || position + delta >= queue.waiting.length;
@@ -454,7 +520,7 @@ async function refresh() {
       // The other Remove button is in the edit form, which is disabled here.
       const remove = document.createElement("button");
       remove.type = "button";
-      remove.className = "secondary";
+      remove.className = "secondary danger";
       remove.textContent = "Remove";
       remove.setAttribute("aria-label", "Remove sync folder " + mapping.local);
       remove.onclick = () => confirmRemoveMapping(mapping);
@@ -470,7 +536,7 @@ async function refresh() {
       actions.append(stop);
     }
     const chooseFolders = document.createElement("button");
-    chooseFolders.className = "text-button";
+    chooseFolders.className = "secondary";
     chooseFolders.textContent = "Choose folders";
     chooseFolders.setAttribute("aria-label", "Choose folders to sync for " + mapping.local);
     chooseFolders.onclick = () => editFolderSelection(mapping);
@@ -485,7 +551,14 @@ async function refresh() {
   list.replaceChildren(...mappings.map((mapping) => buildRow(mapping, true)));
   const settingsList = $("#settings-mapping-list");
   settingsList.replaceChildren(...mappings.map((mapping) => buildRow(mapping, false)));
-  if (!mappings.length) list.textContent = settingsList.textContent = "No folders configured yet.";
+  if (!mappings.length) {
+    list.replaceChildren(el("p", "empty", accounts.length
+      ? "No sync folders yet. Add one in Settings."
+      : "No sync folders yet. Add an account in Settings first."));
+    settingsList.replaceChildren(el("p", "empty", accounts.length
+      ? "No sync folders yet. Use “Add sync folder”."
+      : "No sync folders yet. Add an account first, then a sync folder."));
+  }
   const conflictList = $("#conflict-list");
   const groups = new Map();
   for (const conflict of conflicts) {
@@ -498,50 +571,102 @@ async function refresh() {
     ["keep-remote", "Keep remote", "Move the local file to the trash and download the server copy. If the server file is gone, only the local file moves."],
     ["keep-both", "Keep both", "Keep the local file as a copy and download the server version."],
   ];
-  conflictList.replaceChildren(...[...groups.values()].map((group) => {
-    const item = document.createElement("li");
-    const heading = document.createElement("div");
+  // A refresh must not collapse an expanded list. Read the DOM: the toggle event comes too late.
+  const expanded = new Set([...conflictList.querySelectorAll("details[open]")].map((d) => d.dataset.key));
+  conflictList.replaceChildren(...[...groups].map(([key, group]) => {
+    const item = el("li", "conflict-group");
     const owner = mappings.find((m) => m.id === group.mappingId);
-    heading.textContent = `${owner ? `${owner.remoteLabel} ⇄ ${owner.local}` : group.mappingId}: ${group.reason} (${group.items.length})`;
-    const bulk = document.createElement("div");
+    const bulk = el("div", "conflict-actions");
     // Paths that could not be synced are listed too, but there are no two versions to choose from.
     const groupChoices = group.reason.startsWith("not synced: ") ? [] : choices;
-    if (!groupChoices.length) bulk.textContent = "Nothing to choose here. Fix the cause, or exclude the path. The next sync tries again.";
-    for (const [action, label, hint] of groupChoices) {
+    const acknowledge = (label, paths) => {
       const button = document.createElement("button");
-      button.className = "text-button";
-      button.title = hint;
-      button.textContent = `${label} all`;
-      button.onclick = () => resolveConflicts(group.mappingId, group.items.map((c) => c.path), action);
+      button.className = "secondary";
+      button.title = "Hide this message until the error changes. The next sync still tries again.";
+      button.textContent = label;
+      button.onclick = () => {
+        button.disabled = true;
+        acknowledgeProblems(group.mappingId, paths, group.reason);
+      };
+      return button;
+    };
+    if (!groupChoices.length) bulk.append(el("p", "hint", "Nothing to choose here. Fix the cause, or exclude the path. The next sync tries again."));
+    // Object.hasOwn: a path such as "constructor" must not match what every object inherits.
+    const pending = queued.get(group.mappingId);
+    const isQueued = (conflict) => Object.hasOwn(pending, conflict.path);
+    const choiceButton = (label, hint, disabled) => {
+      const button = document.createElement("button");
+      button.className = "secondary";
+      button.textContent = label;
+      button.disabled = disabled;
+      button.title = disabled ? `Already queued, applied at the next sync. ${hint}` : hint;
+      return button;
+    };
+    // The bulk buttons leave queued rows alone, so they cannot replace a choice already made.
+    const open = group.items.filter((c) => !isQueued(c)).map((c) => c.path);
+    for (const [action, label, hint] of groupChoices) {
+      const button = choiceButton(`${label} all`, hint, !open.length);
+      button.onclick = () => resolveConflicts(group.mappingId, open, action);
       bulk.append(button);
     }
+    if (!groupChoices.length) bulk.append(acknowledge("Acknowledge all", group.items.map((c) => c.path)));
     const files = document.createElement("ul");
     for (const conflict of group.items) {
       const row = document.createElement("li");
-      row.textContent = conflict.path + " ";
+      const buttons = el("div", "conflict-actions");
+      row.append(el("span", "conflict-path", conflict.path), buttons);
       for (const [action, label, hint] of groupChoices) {
-        const button = document.createElement("button");
-        button.className = "text-button";
-        button.title = hint;
-        button.textContent = label;
+        const button = choiceButton(label, hint, isQueued(conflict));
         button.setAttribute("aria-label", `${label} for ${conflict.path}`);
         button.onclick = () => resolveConflicts(conflict.mappingId, [conflict.path], action);
-        row.append(button);
+        buttons.append(button);
+      }
+      if (groupChoices.length && isQueued(conflict)) {
+        const chosen = choices.find(([action]) => action === pending[conflict.path])[1];
+        row.append(el("span", "badge ok", `Queued: ${chosen}, applied at the next sync`));
+      }
+      if (!groupChoices.length) {
+        const button = acknowledge("Acknowledge", [conflict.path]);
+        button.setAttribute("aria-label", `Acknowledge ${conflict.path}`);
+        buttons.append(button);
       }
       files.append(row);
     }
-    item.append(heading, bulk, files);
+    const details = document.createElement("details");
+    details.dataset.key = key;
+    details.open = expanded.has(key);
+    const count = group.items.length;
+    const noun = groupChoices.length ? "conflict" : "sync problem";
+    const queuedCount = count - open.length;
+    details.append(el("summary", "", `${count} ${noun}${count === 1 ? "" : "s"}${queuedCount ? `, ${queuedCount} queued` : ""}`), files);
+    const waiting = groupChoices.length > 0 && open.length > 0;
+    const badge = !groupChoices.length ? el("span", "badge warn", "Not synced")
+      : waiting ? el("span", "badge warn waiting", "Waiting for your input")
+      : el("span", "badge ok", "Queued, applied at next sync");
+    item.append(badge, el("h3", "", owner ? `${owner.remoteLabel} ⇄ ${owner.local}` : group.mappingId));
+    if (waiting) item.append(el("p", "hint", "Choose what to keep for each file below. Nothing changes until you choose."));
+    item.append(el("p", "conflict-reason", group.reason), bulk, details);
     return item;
   }));
-  if (!conflicts.length) conflictList.textContent = "No conflicts.";
+  if (!conflicts.length) conflictList.replaceChildren(el("li", "empty", "No conflicts. Nothing to decide."));
+  const help = $("#conflict-help");
+  help.hidden = conflicts.every((c) => c.reason.startsWith("not synced: "));
+  help.replaceChildren(...choices.flatMap(([, label, hint]) => [el("dt", "", label), el("dd", "", hint)]));
 
   $("#pick-remote").disabled = accounts.length === 0;
   $("#mapping-submit").disabled = accounts.length === 0;
+  for (const control of [$("#pick-remote"), $("#mapping-submit")]) control.title = accounts.length ? "" : "Add an account first";
+  markTab("messages", undecided.length);
+  // The status line usually repeats a folder's error, so it counts only when no row does.
+  markTab("activity", list.querySelectorAll('[data-state="Error"], [data-state="Needs your decision"]').length
+    || Number($("#background-status").classList.contains("has-error")));
+  markTab("settings", settingsList.querySelectorAll('[data-state="Error"]').length);
   const busy = mappings.filter(m => Number.isFinite(rank(m))).length;
   $("#stop-all").disabled = busy === 0;
   $("#stop-all").title = busy === 0 ? "Nothing is syncing" : "";
   $("#sync-now").disabled = !mappings.some(m => !m.error && !m.paused && !Number.isFinite(rank(m)) &&
     !["ignored", "missing"].includes(queue.jobs[m.id]?.state));
+  $("#sync-now").title = !$("#sync-now").disabled ? "" : mappings.length ? "No folder is ready to sync" : "Add a sync folder in Settings first";
   const pending = mappings.find(m => !m.paused && queue.jobs[m.id]?.state === "missing");
   if (pending && !$("dialog[open]")) reviewMissing(pending);
   $("#queue-summary").textContent = busy ? `${busy - queue.waiting.length} active · ${queue.waiting.length} waiting` : "";
@@ -574,21 +699,23 @@ $("#search-form").onsubmit = (event) => {
   $("#search-results").replaceChildren(...Array.from($("#account-select").options, (account) => {
     const group = make("div");
     const status = make("p", { role: "status" });
+    const fail = (error) => { status.className = "has-error"; status.textContent = error.message; };
     const list = make("div", { className: "mapping-list" });
     const more = make("button", { type: "button", className: "secondary", textContent: "Show more", hidden: true });
     let cursor = 0;
     more.onclick = async () => {
       more.disabled = true;
       status.textContent = "Searching…";
+      status.className = "";
       try {
         const page = await call("Search", account.value, term, cursor);
         list.append(...page.hits.map(row));
         cursor = page.next;
         more.hidden = !cursor;
         const found = list.children.length;
-        status.textContent = found ? `${found}${cursor ? "+" : ""} found` : `Nothing found for “${term}”.`;
+        status.textContent = found ? `${found}${cursor ? "+" : ""} found` : `Nothing found for “${term}”. Try a shorter part of the name.`;
       } catch (error) {
-        status.textContent = error.message;
+        fail(error);
       } finally {
         more.disabled = false;
       }
@@ -596,12 +723,12 @@ $("#search-form").onsubmit = (event) => {
     const row = (hit) => {
       const item = make("article", { className: "mapping" });
       const details = make("div", { className: "mapping-details" });
-      const local = make("span", { textContent: hit.local ? "Local Path: " : "Only on the server" });
+      const local = make("span", { textContent: hit.local ? "Local path: " : "Only on the server", className: hit.local ? "" : "badge" });
       if (hit.local) {
         const show = make("button", { type: "button", className: "text-button local-folder", title: "Show in file manager", textContent: hit.local });
         show.onclick = async () => {
           try { await call("ShowLocalFile", hit.local); }
-          catch (error) { status.textContent = error.message; }
+          catch (error) { fail(error); }
         };
         local.append(show);
       }
@@ -631,14 +758,17 @@ $("#pick-remote").onclick = () => {
     const path = parts.join("/");
     $("#remote-location").textContent = "/" + path;
     up.disabled = !parts.length;
+    up.title = up.disabled ? "Already at the top folder" : "";
     up.onclick = () => visit(parts.slice(0, -1));
     select.disabled = true;
+    select.title = "Wait until the folders are loaded";
     folders.replaceChildren();
     message.textContent = "Loading folders…";
+    message.className = "";
     try {
       const names = await call("RemoteFolders", account, path);
       if (request !== browseRequest || !browser.open) return;
-      message.textContent = names.length ? "Open a folder or select the current one." : "No subfolders.";
+      message.textContent = names.length ? "Open a folder or select the current one." : "No subfolders. Use this folder, or go up one level.";
       for (const name of names) {
         const button = document.createElement("button");
         button.className = "secondary";
@@ -647,12 +777,16 @@ $("#pick-remote").onclick = () => {
         folders.append(button);
       }
       select.disabled = false;
+      select.title = "";
       select.onclick = () => {
         if ($("#account-select").value === account) $("#remote-path").value = path || ".";
         browser.close();
       };
     } catch (error) {
-      if (request === browseRequest) message.textContent = String(error);
+      if (request !== browseRequest) return;
+      message.className = "load-error";
+      select.title = "The folders could not be loaded";
+      message.textContent = String(error);
     }
   }
 
@@ -691,6 +825,20 @@ $("#sync-now").onclick = () => queueAction("SyncNow");
 $("#stop-all").onclick = () => queueAction("StopSync", "");
 $("#parallel").onchange = event => queueAction("SetParallel", event.target.checked);
 $("#cpu-level").onchange = event => queueAction("SetCPULevel", event.target.value);
+$("#tray-hide").onchange = async (event) => {
+  const box = event.target;
+  setStatus();
+  try {
+    await call("SetTrayHide", box.checked);
+  } catch (error) {
+    box.checked = !box.checked;
+    showError(error);
+  }
+};
+call("TrayHideEnabled").then((on) => { $("#tray-hide").checked = on; }).catch(showError);
+call("TrayAvailable").then((ok) => {
+  if (!ok) $("#tray-hide").parentElement.title = "No tray available: closing or minimizing does not hide the window";
+}).catch(showError);
 
 // First line is a file path: it keeps its tail when too long (".....dir/file.txt").
 // Other lines are plain status text, cut at the end.
@@ -701,7 +849,8 @@ function renderProgress(element, text, isError = false) {
   if (rest.length) {
     const file = document.createElement("span");
     file.className = "job-file";
-    file.textContent = first;
+    file.title = first;
+    file.append(Object.assign(document.createElement("bdi"), { dir: "ltr", textContent: first }));
     children.push(file);
   } else {
     children.push(Object.assign(document.createElement("span"), { className: "job-detail", textContent: first }));
@@ -769,7 +918,7 @@ function renderFolderTree() {
     row.append(toggle, label);
     return row;
   }));
-  if (!folderState.items.length) tree.textContent = "No subfolders.";
+  if (!folderState.items.length) tree.textContent = "No files or subfolders here. Nothing to choose.";
 }
 
 function folderDescendants(index) {
@@ -842,6 +991,7 @@ function askTrashExcluded(mapping, rels) {
     try {
       if (trash) await call("TrashExcludedFolders", mapping.id, rels);
       dialog.close();
+      $("#settings-status").classList.remove("has-error");
       $("#settings-status").textContent = trash ? "Unselected local folders moved to trash." : "Unselected local folders kept.";
     } catch (error) {
       $("#trash-excluded-error").textContent = String(error);
@@ -861,6 +1011,7 @@ $("#folders-save").onclick = async () => {
     folderDialog.close();
     const excluded = nodes.filter((n) => !n.checked).length;
     const selected = nodes.length - excluded;
+    $("#settings-status").classList.remove("has-error");
     $("#settings-status").textContent = `Saved for ${folderState.mapping.local}: ${selected} folder${selected === 1 ? "" : "s"} selected, ${excluded} excluded. Applies on the next sync.`;
     if (localExcluded.length) askTrashExcluded(folderState.mapping, localExcluded);
   } catch (error) {
@@ -883,6 +1034,17 @@ async function resolveConflicts(mappingId, paths, action) {
   }
 }
 
+async function acknowledgeProblems(mappingId, paths, reason) {
+  setStatus();
+  try {
+    await call("AcknowledgeProblems", mappingId, paths, reason);
+  } catch (error) {
+    showError(error);
+  } finally {
+    await refresh();
+  }
+}
+
 async function queueAction(...args) {
   setStatus();
   try {
@@ -894,21 +1056,60 @@ async function queueAction(...args) {
 }
 
 refresh().catch(showError);
+mygo.on("ui:open-settings", () => showTab("settings"));
 mygo.on("sync:update", update => {
   if (update.state === "progress") {
     const progress = document.getElementById("progress-" + update.mappingId);
     if (progress) renderProgress(progress, update.message);
     return;
   }
-  if (update.state !== "queue") $("#background-status").textContent = update.message;
-  if (update.state === "trashed" || update.state === "error") $("#settings-status").textContent = update.message;
+  if (update.state !== "queue") {
+    $("#background-status").textContent = update.message;
+    $("#background-status").classList.toggle("has-error", update.state === "error" || update.state === "watch-error");
+  }
+  if (update.state === "trashed" || update.state === "error") {
+    $("#settings-status").textContent = update.message;
+    $("#settings-status").classList.toggle("has-error", update.state === "error");
+  }
   refresh().catch(showError);
 });
+
+// The build, read once, for the debug footer and the About tab.
+call("BuildInfo").then((b) => {
+  $("#build-info").textContent = `commit ${b.commit.slice(0, 7)} · built ${b.date}`;
+  $("#build-info").title = `commit ${b.commit}\nbuilt ${b.date}`;
+  $("#about-version").textContent = b.version;
+  $("#about-commit").textContent = b.commit;
+  $("#about-date").textContent = b.date;
+}).catch(() => {});
+
+$("#check-update").onclick = async () => {
+  const button = $("#check-update");
+  const status = $("#update-status");
+  button.disabled = true;
+  button.title = "A check is already running.";
+  status.classList.remove("has-error");
+  status.textContent = "Checking…";
+  try {
+    const { state, latest } = await call("CheckForUpdate");
+    status.textContent = {
+      current: `You have the latest version (${latest}).`,
+      newer: `Version ${latest} is available. You have ${$("#about-version").textContent}.`,
+      development: `This is a development build, newer than the latest release (${latest}).`,
+      unknown: `The latest release is ${latest}. This build has no version number to compare.`,
+    }[state];
+  } catch (error) {
+    status.classList.add("has-error");
+    status.textContent = error.message ?? error;
+  }
+  button.disabled = false;
+  button.title = "";
+};
 
 // Debug footer: app CPU, memory and transfer rates, refreshed every 2 seconds.
 setInterval(async () => {
   try {
     const s = await call("Stats");
-    $("#debug-stats").textContent = `${s.cpu < 0 ? "" : `CPU ${s.cpu.toFixed(0)}% · `}Mem ${s.memMB.toFixed(0)} MB · ↓ ${s.downKB.toFixed(0)} KB/s · ↑ ${s.upKB.toFixed(0)} KB/s`;
+    $("#live-stats").textContent = `${s.cpu < 0 ? "" : `CPU ${s.cpu.toFixed(0)}% · `}Mem ${s.memMB.toFixed(0)} MB · ↓ ${s.downKB.toFixed(0)} KB/s · ↑ ${s.upKB.toFixed(0)} KB/s`;
   } catch {}
 }, 2000);

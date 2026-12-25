@@ -205,6 +205,11 @@ func forgetHistory(ctx context.Context, mappingID string, rels []string) error {
 			})
 		}
 	}
+	// Acknowledgements go with their messages.
+	statements = append(statements, storage.Statement{
+		SQL:  "DELETE FROM state WHERE substr(key,1,?)=? AND substr(key,?) NOT IN (SELECT path FROM conflicts WHERE mapping_id=?)",
+		Args: []any{len(ackPrefix), ackPrefix, len(ackPrefix) + 1, mappingID},
+	})
 	return storage.Transaction(ctx, db, statements)
 }
 

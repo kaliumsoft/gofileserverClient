@@ -26,25 +26,33 @@ func Match(rel string, rules []string) (excluded, descend bool) {
 		anchored := strings.HasPrefix(pattern, "/")
 		pattern = strings.TrimPrefix(pattern, "/")
 		rooted := anchored || strings.Contains(pattern, "/")
-		for current := rel; current != ""; {
-			cut := strings.LastIndexByte(current, '/')
-			candidate := current
-			if !rooted {
-				candidate = current[cut+1:]
-			}
-			if match, _ := path.Match(pattern, candidate); match {
-				return !include, descend
-			}
-			if cut < 0 {
-				break
-			}
-			current = current[:cut]
+		if matchesSelfOrParent(pattern, rel, rooted) {
+			return !include, descend
 		}
 		if include && (!rooted || reaches(pattern, rel)) {
 			descend = true
 		}
 	}
 	return false, false
+}
+
+// matchesSelfOrParent tries rel and then each folder above it. An unrooted pattern sees only the last name.
+func matchesSelfOrParent(pattern, rel string, rooted bool) bool {
+	for current := rel; current != ""; {
+		cut := strings.LastIndexByte(current, '/')
+		candidate := current
+		if !rooted {
+			candidate = current[cut+1:]
+		}
+		if match, _ := path.Match(pattern, candidate); match {
+			return true
+		}
+		if cut < 0 {
+			break
+		}
+		current = current[:cut]
+	}
+	return false
 }
 
 // reaches reports whether a rooted pattern can match something below the folder rel.

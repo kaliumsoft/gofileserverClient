@@ -40,17 +40,17 @@ func TestAddMappingStartsSync(t *testing.T) {
 	r.dav.put("sub/a.txt", "a")
 	// Watchers and syncs run only with a background context.
 	ctx, cancel := context.WithCancel(context.Background())
-	background.Lock()
-	background.ctx = ctx
-	background.Unlock()
+	desktop.background.Lock()
+	desktop.background.ctx = ctx
+	desktop.background.Unlock()
 	var added string
 	defer func() {
 		cancel()
 		r.waitIdle()
 		stopWatch(added)
-		background.Lock()
-		background.ctx = nil
-		background.Unlock()
+		desktop.background.Lock()
+		desktop.background.ctx = nil
+		desktop.background.Unlock()
 	}()
 
 	local := t.TempDir()
@@ -70,10 +70,10 @@ func TestAddMappingStartsSync(t *testing.T) {
 			t.Fatalf("not synced: %+v", (Service{}).Queue().Jobs[added])
 		}
 	}
-	background.Lock()
-	watched := background.watching[added].cancel != nil
-	other := background.watching[r.m.ID].cancel != nil
-	background.Unlock()
+	desktop.background.Lock()
+	watched := desktop.background.watching[added].cancel != nil
+	other := desktop.background.watching[r.m.ID].cancel != nil
+	desktop.background.Unlock()
 	if !watched || other {
 		t.Fatalf("watched: new folder %v, other folder %v", watched, other)
 	}

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -610,16 +611,13 @@ func TestRetryBudgetCountsOnlyWaiting(t *testing.T) {
 	for i := range 6 {
 		r.write(fmt.Sprintf("%d.raw", i), "x")
 	}
-	puts := 0
+	var puts atomic.Int32 // a retry arrives on a new connection, so on another goroutine
 	r.dav.onRequest(func(w http.ResponseWriter, q *http.Request, _ string) bool {
-		if q.Method != "PUT" {
+		if q.Method != "PUT" || puts.Add(1)%2 != 0 {
 			return false
 		}
-		puts++
-		if puts%2 == 0 {
-			dropConnection(w)
-		}
-		return puts%2 == 0
+		dropConnection(w)
+		return true
 	})
 	_, err := syncWithRetry(context.Background(), r.m, r.a, syncOptions{}, nil)
 	r.check(err)

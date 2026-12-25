@@ -2,10 +2,12 @@ package client
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -32,6 +34,40 @@ func TestConflictCopyPathFailsOnLongName(t *testing.T) {
 	if _, err := conflictCopyPath(long); err == nil {
 		t.Fatal("want an error instead of retrying forever")
 	}
+}
+
+func TestPendingResolutionsUntilTheSyncAppliesThem(t *testing.T) {
+	r := newRig(t)
+	r.dav.put("a.txt", "theirs")
+	r.write("a.txt", "mine")
+	r.mustSync()
+	// The trash holds the sync in the middle of applying the choice.
+	inTrash, release := make(chan struct{}), make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer r.waitIdle()
+	defer finish()
+	trashItem = func(p string) error {
+		close(inTrash)
+		<-release
+		return os.Remove(p)
+	}
+	r.check((Service{}).ResolveConflicts(r.m.ID, []string{"a.txt"}, resolveKeepRemote))
+	<-inTrash
+	want := map[string]string{"a.txt": resolveKeepRemote}
+	got := (Service{}).PendingResolutions(r.m.ID)
+	if !maps.Equal(got, want) {
+		t.Fatalf("pending %v, want %v", got, want)
+	}
+	delete(got, "a.txt") // the caller has a copy
+	if got := (Service{}).PendingResolutions(r.m.ID); !maps.Equal(got, want) {
+		t.Fatalf("pending after changing the copy %v, want %v", got, want)
+	}
+	finish()
+	r.waitIdle()
+	if got := (Service{}).PendingResolutions(r.m.ID); got == nil || len(got) != 0 {
+		t.Fatalf("pending after the sync %#v, want an empty map", got)
+	}
+	r.wantConflicts()
 }
 
 // A choice for a file that was deleted here after the server changed it.

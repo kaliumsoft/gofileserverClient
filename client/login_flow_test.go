@@ -176,7 +176,7 @@ func TestBrowserSignInWaitsForSync(t *testing.T) {
 	}
 	err = (Service{}).SignIn(id, loginServer, "")
 	sync.RUnlock()
-	if !errors.Is(err, errSignInCanceled) {
+	if !errors.Is(err, errSignInCanceled) || !strings.Contains(err.Error(), "revoke it there") {
 		t.Fatal(err)
 	}
 	stored("old-token")
@@ -193,6 +193,28 @@ func TestBrowserSignInWaitsForSync(t *testing.T) {
 		t.Fatal(err, verified)
 	}
 	stored("new-token")
+}
+
+// The server hands the password out once: a cancel that comes after it must not lose it.
+func TestBrowserSignInKeepsPasswordAfterCancel(t *testing.T) {
+	f := newFakeLogin(t)
+	verified := 0
+	f.onVerify = func() {
+		if verified++; verified == 1 {
+			(Service{}).SignInCancel()
+		}
+	}
+	if err := (Service{}).SignIn("", loginServer, ""); err != nil || verified != 2 {
+		t.Fatal(err, verified)
+	}
+	as := savedAccounts(t)
+	if len(as) != 1 {
+		t.Fatal(as)
+	}
+	defer deleteCredential(as[0].ID)
+	if password, err := loadCredential(as[0].ID); err != nil || string(password) != "new-token" {
+		t.Fatalf("stored %q: %v", password, err)
+	}
 }
 
 func TestBrowserSignInRefusesForeignAddresses(t *testing.T) {

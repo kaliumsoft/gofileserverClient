@@ -3,9 +3,9 @@ package client
 import (
 	"context"
 	"errors"
+	"log"
 	"net/url"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -16,23 +16,19 @@ type mappingWatch struct {
 	cancel context.CancelFunc
 }
 
-var background = struct {
-	sync.Mutex
-	ctx      context.Context
-	watching map[string]mappingWatch
-}{watching: map[string]mappingWatch{}}
-
 func startBackgroundSync() {
-	background.Lock()
-	if background.ctx != nil {
-		background.Unlock()
+	desktop.background.Lock()
+	if desktop.background.ctx != nil {
+		desktop.background.Unlock()
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	background.ctx = ctx
-	background.Unlock()
-	// Quit cancels runs but keeps folders as they are, so they resume on next start.
-	mygo.App.OnQuit(func() { cancel(); stopRunning("") })
+	desktop.background.ctx = ctx
+	desktop.background.Unlock()
+	desktop.Lock()
+	desktop.base = ctx // also cancels runs that are started after quit began
+	desktop.Unlock()
+	mygo.App.OnQuit(func() { quitSync(cancel) })
 	mygo.Network.OnChanged(func(status mygo.NetworkStatus) {
 		if !status.Online {
 			emitSyncUpdate(SyncUpdate{State: "offline", Message: "Offline; changes will reconcile after reconnect"})
@@ -57,11 +53,23 @@ func startBackgroundSync() {
 	}()
 }
 
+// quitSync cancels runs but keeps folders as they are, so they resume on next start.
+func quitSync(cancel context.CancelFunc) {
+	cancel()
+	stopRunning("")
+	if left := desktop.wait(quitWait); left > 0 {
+		log.Printf("quit did not wait for %d sync runs", left)
+	}
+}
+
+// stopped also covers a nil ctx: background sync never started, as in the CLI.
+func stopped(ctx context.Context) bool { return ctx == nil || ctx.Err() != nil }
+
 func watchAllMappings() {
-	background.Lock()
-	ctx := background.ctx
-	background.Unlock()
-	if ctx == nil || ctx.Err() != nil {
+	desktop.background.Lock()
+	ctx := desktop.background.ctx
+	desktop.background.Unlock()
+	if stopped(ctx) {
 		return
 	}
 	ms, err := mappings(ctx)
@@ -74,10 +82,10 @@ func watchAllMappings() {
 }
 
 func watchMappingByID(id string) {
-	background.Lock()
-	ctx := background.ctx
-	background.Unlock()
-	if ctx == nil || ctx.Err() != nil {
+	desktop.background.Lock()
+	ctx := desktop.background.ctx
+	desktop.background.Unlock()
+	if stopped(ctx) {
 		return
 	}
 	ms, err := mappings(ctx)
@@ -96,15 +104,18 @@ func startMappingWatch(ctx context.Context, m Mapping) {
 	if m.Paused || m.Error != "" {
 		return
 	}
-	background.Lock()
+	desktop.background.Lock()
 	// Checked under the lock: a removal marks the folder first and stops the watch after.
-	if _, gone := removing.Load(m.ID); gone || background.watching[m.ID].cancel != nil {
-		background.Unlock()
+	if _, gone := removing.Load(m.ID); gone || desktop.background.watching[m.ID].cancel != nil {
+		desktop.background.Unlock()
 		return
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	background.watching[m.ID] = mappingWatch{ctx, cancel}
-	background.Unlock()
+	if desktop.background.watching == nil {
+		desktop.background.watching = map[string]mappingWatch{}
+	}
+	desktop.background.watching[m.ID] = mappingWatch{ctx, cancel}
+	desktop.background.Unlock()
 	if err := os.MkdirAll(m.Local, 0700); err != nil {
 		stopCurrentWatch(m.ID, ctx)
 		emitSyncUpdate(SyncUpdate{m.ID, "error", "Local folder watch failed: " + err.Error()})
@@ -158,20 +169,20 @@ func stopWatch(id string) {
 }
 
 func stopCurrentWatch(id string, ctx context.Context) {
-	background.Lock()
-	defer background.Unlock()
-	watch := background.watching[id]
+	desktop.background.Lock()
+	defer desktop.background.Unlock()
+	watch := desktop.background.watching[id]
 	if watch.cancel != nil && (ctx == nil || watch.ctx == ctx) {
 		watch.cancel()
-		delete(background.watching, id)
+		delete(desktop.background.watching, id)
 	}
 }
 
 func syncMappingByID(id string) {
-	background.Lock()
-	ctx := background.ctx
-	background.Unlock()
-	if ctx == nil || ctx.Err() != nil {
+	desktop.background.Lock()
+	ctx := desktop.background.ctx
+	desktop.background.Unlock()
+	if stopped(ctx) {
 		return
 	}
 	if _, err := desktop.enqueue(ctx, id); err != nil {

@@ -67,12 +67,22 @@ type SyncUpdate struct {
 var SyncUpdates = mygo.NewEvent[SyncUpdate]("sync:update")
 var mappingDBInit sync.Mutex
 
-func openDB(ctx context.Context) (*sql.DB, error) {
-	dir, err := mygo.App.Path(mygo.PathUserData)
+// privateDataDir returns the folder sub of the user data folder, created for the owner only.
+func privateDataDir(sub string) (string, error) {
+	root, err := mygo.App.Path(mygo.PathUserData)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
+	dir := filepath.Join(root, sub)
 	if err = os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+func openDB(ctx context.Context) (*sql.DB, error) {
+	dir, err := privateDataDir("")
+	if err != nil {
 		return nil, err
 	}
 	db, err := storage.Open(ctx, filepath.Join(dir, "settings.db"))
@@ -111,12 +121,8 @@ func openMappingDB(ctx context.Context, id string) (*sql.DB, error) {
 	}
 	mappingDBInit.Lock()
 	defer mappingDBInit.Unlock()
-	root, err := mygo.App.Path(mygo.PathUserData)
+	dir, err := privateDataDir("mappings")
 	if err != nil {
-		return nil, err
-	}
-	dir := filepath.Join(root, "mappings")
-	if err = os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
 	db, err := storage.Open(ctx, filepath.Join(dir, id+".sqlite3"))
@@ -357,10 +363,13 @@ func conflicts(ctx context.Context) ([]Conflict, error) {
 		if m.Error != "" {
 			continue // the other folders are still listed
 		}
-		var r [][]any
+		var r, acks [][]any
 		db, err := openMappingDB(ctx, m.ID)
 		if err == nil {
 			r, err = storage.QueryRows(ctx, db, "SELECT mapping_id,path,reason FROM conflicts ORDER BY path")
+			if err == nil {
+				acks, err = storage.QueryRows(ctx, db, "SELECT substr(key,?),value FROM state WHERE substr(key,1,?)=?", len(ackPrefix)+1, len(ackPrefix), ackPrefix)
+			}
 			db.Close()
 		}
 		if err != nil {
@@ -370,8 +379,15 @@ func conflicts(ctx context.Context) ([]Conflict, error) {
 			out = append(out, Conflict{m.ID, ".", notSyncedPrefix + "the list of conflicts cannot be read: " + err.Error()})
 			continue
 		}
+		acked := make(map[string]string, len(acks))
+		for _, v := range acks {
+			acked[v[0].(string)] = v[1].(string)
+		}
 		for _, v := range r {
-			out = append(out, Conflict{v[0].(string), v[1].(string), v[2].(string)})
+			c := Conflict{v[0].(string), v[1].(string), v[2].(string)}
+			if acked[c.Path] != c.Reason {
+				out = append(out, c)
+			}
 		}
 	}
 	return out, nil
@@ -425,7 +441,10 @@ func storeCredential(id string, password []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(tmp, name)
+	if err = os.Rename(tmp, name); err != nil {
+		return fmt.Errorf("save credential: %w", err)
+	}
+	return nil
 }
 
 func loadCredential(id string) ([]byte, error) {
@@ -591,6 +610,7 @@ func changeAccount(ctx context.Context, id string, next *Account, password strin
 	defer db.Close()
 	var statements []storage.Statement
 	var previous []string
+	var moved [][2]string // old and new ID of the folders
 	if id != "" {
 		r, err := storage.QueryRows(ctx, db, "SELECT server,username,alias FROM accounts WHERE id=?", id)
 		if err != nil {
@@ -656,6 +676,7 @@ func changeAccount(ctx context.Context, id string, next *Account, password strin
 					return err
 				}
 				statements = append(statements, replacementStatements(m, fresh, next.ID, newRoot+suffix, m.Local)...)
+				moved = append(moved, [2]string{mid, fresh})
 			}
 		}
 		statements = append(statements, storage.Statement{SQL: "DELETE FROM accounts WHERE id=?", Args: []any{id}})
@@ -674,6 +695,9 @@ func changeAccount(ctx context.Context, id string, next *Account, password strin
 	}
 	for _, mid := range previous {
 		stopWatch(mid)
+	}
+	for _, ids := range moved {
+		carryFileStats(ctx, ids[0], ids[1])
 	}
 	if id != "" {
 		if err := deleteCredential(id); err != nil {
@@ -695,6 +719,32 @@ func replacementStatements(m Mapping, fresh, accountID, remote, local string) []
 		statements = append(statements, storage.Statement{SQL: "INSERT INTO exclusions(mapping_id,path) VALUES(?,?)", Args: []any{fresh, ":" + x}})
 	}
 	return statements
+}
+
+// carryFileStats copies the hash cache to the new ID of a folder that kept its local path, so a first sync with another
+// server need not read the unchanged files again. Nothing else moves: history from another server could delete files.
+// Call it only after the registry change is saved: opening the new database earlier would leave out the exclusions.
+// It is only a cache, so a failure or an interruption just means that files are read again.
+func carryFileStats(ctx context.Context, from, to string) {
+	source, err := openMappingDB(ctx, from)
+	if err != nil {
+		return
+	}
+	defer source.Close()
+	rows, err := storage.QueryRows(ctx, source, "SELECT path,size,mtime,hash FROM filestat WHERE mapping_id=?", from)
+	if err != nil || len(rows) == 0 {
+		return
+	}
+	target, err := openMappingDB(ctx, to)
+	if err != nil {
+		return
+	}
+	defer target.Close()
+	statements := make([]storage.Statement, len(rows))
+	for i, row := range rows {
+		statements[i] = storage.Statement{SQL: "INSERT OR IGNORE INTO filestat(mapping_id,path,size,mtime,hash) VALUES(?,?,?,?,?)", Args: append([]any{to}, row...)}
+	}
+	_ = storage.Transaction(ctx, target, statements)
 }
 
 func saveMapping(ctx context.Context, editing, accountID, remotePath, local string) (string, error) {
@@ -797,6 +847,9 @@ func saveMapping(ctx context.Context, editing, accountID, remotePath, local stri
 		e = storage.Transaction(ctx, db, replacementStatements(*old, id, accountID, remote, abs))
 		if e == nil {
 			stopWatch(editing)
+			if old.Local == abs {
+				carryFileStats(ctx, editing, id)
+			}
 		}
 		return id, e
 	}

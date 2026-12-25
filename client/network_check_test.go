@@ -52,9 +52,9 @@ func queueRun(t *testing.T, id string) (SyncUpdate, bool) {
 		t.Fatal(err)
 	}
 	(&rig{T: t}).waitIdle()
-	backoff.Lock()
-	defer backoff.Unlock()
-	return (Service{}).Queue().Jobs[id], backoff.timers[id] != nil
+	desktop.backoff.Lock()
+	defer desktop.backoff.Unlock()
+	return (Service{}).Queue().Jobs[id], desktop.backoff.timers[id] != nil
 }
 
 func TestBadCertificateIsNotALostConnection(t *testing.T) {

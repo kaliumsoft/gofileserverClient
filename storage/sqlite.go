@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -43,10 +44,13 @@ func Transaction(ctx context.Context, db *sql.DB, statements []Statement) error 
 	defer tx.Rollback()
 	for _, s := range statements {
 		if _, err = tx.ExecContext(ctx, s.SQL, s.Args...); err != nil {
-			return err
+			return fmt.Errorf("database statement %q: %w", s.SQL, err)
 		}
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("database commit: %w", err)
+	}
+	return nil
 }
 
 // Materialize rows before callers issue another statement on the same connection.

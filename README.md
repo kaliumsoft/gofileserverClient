@@ -66,6 +66,12 @@ The Search tab finds files and folders on your servers by name, also those that
 are not on this device. It uses Nextcloud's search API
 (`/ocs/v2.php/search/providers/files/search`). Sync works without it.
 
+The About tab shows the version, commit and build time. **Check for updates**
+asks GitHub for the release tags only when you click it, and says whether a newer
+version exists. It does not download anything. Each time you open the tab, it
+also asks the server of each account for its version; for a server without
+goFileServer's version endpoint it shows what `status.php` reports.
+
 In the desktop queue, different servers run in parallel by default. Turn
 this off in Sync settings to run one folder at a time. Running jobs finish
 when the setting changes. Up and Down reorder waiting folders. Stop cancels

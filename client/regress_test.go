@@ -23,7 +23,11 @@ func TestUploadRecordsPutETagWithoutHead(t *testing.T) {
 	if err := os.WriteFile(p, []byte("hello"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	etag, sent, err := upload(context.Background(), c, Account{}, nil, "https://x.test/f", p, "", nil)
+	sum, err := fileHash(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	etag, sent, err := upload(context.Background(), c, Account{}, nil, "https://x.test/f", p, "", sum, nil)
 	if err != nil || etag != `"v2"` {
 		t.Fatal(etag, err)
 	}
