@@ -194,6 +194,7 @@ function showTab(name) {
     $("#panel-" + tab.dataset.tab).hidden = !on;
   }
   if (name === "about") showServerVersions();
+  if (name === "settings") loadStartAtLogin();
 }
 document.querySelectorAll(".tab").forEach((tab) => { tab.onclick = () => showTab(tab.dataset.tab); });
 showTab("activity");
@@ -867,6 +868,22 @@ $("#sync-now").onclick = () => queueAction("SyncNow");
 $("#stop-all").onclick = () => queueAction("StopSync", "");
 $("#parallel").onchange = event => queueAction("SetParallel", event.target.checked);
 $("#cpu-level").onchange = event => queueAction("SetCPULevel", event.target.value);
+if (navigator.userAgent.includes("Windows")) $("#start-login").nextSibling.textContent = " Start with Windows";
+// The system keeps this one and can turn it off, so the Settings tab reads it again.
+function loadStartAtLogin() {
+  call("StartAtLogin").then((on) => { $("#start-login").checked = on; }).catch(showError);
+}
+loadStartAtLogin();
+$("#start-login").onchange = async (event) => {
+  const box = event.target;
+  setStatus();
+  try {
+    await call("SetStartAtLogin", box.checked);
+  } catch (error) {
+    box.checked = !box.checked;
+    showError(error);
+  }
+};
 $("#tray-hide").onchange = async (event) => {
   const box = event.target;
   setStatus();

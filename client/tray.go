@@ -206,6 +206,9 @@ func startTray(win *mygo.Window) {
 	})})
 	if err != nil {
 		log.Print("no tray icon: ", err)
+		if !win.IsVisible() {
+			win.Show() // started hidden: nothing else would open it
+		}
 		return
 	}
 	c.setStatus, c.setTip = status.SetLabel, tray.SetToolTip

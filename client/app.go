@@ -110,6 +110,16 @@ func (Service) PickFolder(current string) (string, error) {
 	return paths[0], nil
 }
 
+// StartAtLogin says whether the system starts the app at sign-in. The system keeps this, not settings.db.
+func (Service) StartAtLogin() bool { return mygo.App.OpenAtLogin() }
+
+func (Service) SetStartAtLogin(enabled bool) error {
+	if err := mygo.App.SetOpenAtLogin(enabled); err != nil {
+		return fmt.Errorf("change start at sign-in: %w", err)
+	}
+	return nil
+}
+
 // appConfigName is the config folder name, fixed for every build name.
 const appConfigName = "gofileserver-sync"
 
@@ -161,7 +171,10 @@ func Run(web fs.FS) {
 	licenseText = string(license)
 	mygo.Bind(Service{})
 	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{Title: "GoFileServer Sync", Width: 900, Height: 720})
+		// A start at sign-in stays in the tray. startTray shows the window if it gets no icon.
+		on, err := Service{}.TrayHideEnabled()
+		hidden := mygo.App.WasOpenedAtLogin() && hideToTray(on && err == nil, true, trayHostAvailable(), false)
+		win := mygo.NewWindow(mygo.WindowOptions{Title: "GoFileServer Sync", Width: 900, Height: 720, Hidden: hidden})
 		win.Page().LoadURL("gfsync://localhost/ui/")
 		mygo.App.OnSecondInstance(func([]string, string) {
 			win.Restore()
