@@ -610,6 +610,7 @@ func changeAccount(ctx context.Context, id string, next *Account, password strin
 	defer db.Close()
 	var statements []storage.Statement
 	var previous []string
+	var moved [][2]string // old and new ID of the folders
 	if id != "" {
 		r, err := storage.QueryRows(ctx, db, "SELECT server,username,alias FROM accounts WHERE id=?", id)
 		if err != nil {
@@ -675,6 +676,7 @@ func changeAccount(ctx context.Context, id string, next *Account, password strin
 					return err
 				}
 				statements = append(statements, replacementStatements(m, fresh, next.ID, newRoot+suffix, m.Local)...)
+				moved = append(moved, [2]string{mid, fresh})
 			}
 		}
 		statements = append(statements, storage.Statement{SQL: "DELETE FROM accounts WHERE id=?", Args: []any{id}})
@@ -693,6 +695,9 @@ func changeAccount(ctx context.Context, id string, next *Account, password strin
 	}
 	for _, mid := range previous {
 		stopWatch(mid)
+	}
+	for _, ids := range moved {
+		carryFileStats(ctx, ids[0], ids[1])
 	}
 	if id != "" {
 		if err := deleteCredential(id); err != nil {
@@ -714,6 +719,32 @@ func replacementStatements(m Mapping, fresh, accountID, remote, local string) []
 		statements = append(statements, storage.Statement{SQL: "INSERT INTO exclusions(mapping_id,path) VALUES(?,?)", Args: []any{fresh, ":" + x}})
 	}
 	return statements
+}
+
+// carryFileStats copies the hash cache to the new ID of a folder that kept its local path, so a first sync with another
+// server need not read the unchanged files again. Nothing else moves: history from another server could delete files.
+// Call it only after the registry change is saved: opening the new database earlier would leave out the exclusions.
+// It is only a cache, so a failure or an interruption just means that files are read again.
+func carryFileStats(ctx context.Context, from, to string) {
+	source, err := openMappingDB(ctx, from)
+	if err != nil {
+		return
+	}
+	defer source.Close()
+	rows, err := storage.QueryRows(ctx, source, "SELECT path,size,mtime,hash FROM filestat WHERE mapping_id=?", from)
+	if err != nil || len(rows) == 0 {
+		return
+	}
+	target, err := openMappingDB(ctx, to)
+	if err != nil {
+		return
+	}
+	defer target.Close()
+	statements := make([]storage.Statement, len(rows))
+	for i, row := range rows {
+		statements[i] = storage.Statement{SQL: "INSERT OR IGNORE INTO filestat(mapping_id,path,size,mtime,hash) VALUES(?,?,?,?,?)", Args: append([]any{to}, row...)}
+	}
+	_ = storage.Transaction(ctx, target, statements)
 }
 
 func saveMapping(ctx context.Context, editing, accountID, remotePath, local string) (string, error) {
@@ -816,6 +847,9 @@ func saveMapping(ctx context.Context, editing, accountID, remotePath, local stri
 		e = storage.Transaction(ctx, db, replacementStatements(*old, id, accountID, remote, abs))
 		if e == nil {
 			stopWatch(editing)
+			if old.Local == abs {
+				carryFileStats(ctx, editing, id)
+			}
 		}
 		return id, e
 	}

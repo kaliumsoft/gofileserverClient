@@ -2,6 +2,11 @@ package client
 
 import (
 	"context"
+	"crypto/sha256"
+	"hash"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -53,5 +58,38 @@ func TestCPUPauseEndsWhenCancelled(t *testing.T) {
 	cpuPause(ctx, time.Second) // 3 s when not cancelled
 	if got := time.Since(start); got > 500*time.Millisecond {
 		t.Fatalf("cancelled pause took %s", got)
+	}
+}
+
+// slowHash stands for a slow processor: each piece is 10 ms of work.
+type slowHash struct{ hash.Hash }
+
+func (h slowHash) Write(p []byte) (int, error) {
+	time.Sleep(10 * time.Millisecond)
+	return h.Hash.Write(p)
+}
+
+func TestCPUShareHoldsWithSeveralReaders(t *testing.T) {
+	defer func(p int64) { cpuPercent.Store(p) }(cpuPercent.Load())
+	cpuPercent.Store(50)
+	cpuDebt.Store(0)
+	defer cpuDebt.Store(0)
+	p := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(p, make([]byte, 4*64*1024), 0600); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if _, err := fileSum(t.Context(), p, slowHash{sha256.New()}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	// 4 readers with 5 pieces each are 200 ms of work, so 400 ms at 50%.
+	if got := time.Since(start); got < 350*time.Millisecond {
+		t.Fatalf("too fast for 50%%: %s", got)
 	}
 }

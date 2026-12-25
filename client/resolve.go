@@ -195,7 +195,7 @@ func applyResolution(ctx context.Context, db *sql.DB, c *http.Client, a Account,
 
 	case d.action == resolveKeepLocal:
 		options.logf("resolve %s: upload local", rel)
-		etag, sent, err := upload(ctx, c, a, pwd, r.URL, p, r.ETag, options.transfer("Uploading", rel, 1, 1, before.size))
+		etag, sent, err := upload(ctx, c, a, pwd, r.URL, p, r.ETag, d.hash, options.transfer("Uploading", rel, 1, 1, before.size))
 		if err != nil {
 			return err
 		}

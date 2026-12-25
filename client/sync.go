@@ -762,31 +762,87 @@ func (s *syncRun) prepareFolders(ctx context.Context, dirs []string) (goneLocall
 	return goneLocally, nil
 }
 
+// comparison is a file that is here and on the server. compare reads it on its own goroutine; compareRemote then decides
+// what to do on the calling one.
+type comparison struct {
+	pendingDownload
+	number    int
+	old       baselineEntry
+	differs   string         // the reason when both sides turn out to differ
+	listed    listedConflict // the conflict an earlier run listed, if any
+	confirmed bool           // the server listed the path in this run
+	stat      fileStat       // from the cache; compare replaces it when the file changed
+	equal     bool
+	err       error
+	done      chan struct{}
+}
+
+func (c *comparison) remoteChanged() bool { return c.old.ETag == "" || c.r.ETag != c.old.ETag }
+
+// reviewed reports whether an earlier run compared exactly these two versions. Other reasons are recorded without a comparison.
+func (c *comparison) reviewed() bool {
+	return c.listed.reason == c.differs && c.listed.etag != "" && c.listed.etag == c.r.ETag && c.listed.hash == c.stat.hash
+}
+
+// compare hashes the local file and, when both sides changed, finds out whether they hold the same bytes.
+// It writes nothing and touches no state of the run, so several can work at once.
+func (s *syncRun) compare(ctx context.Context, c *comparison, progress func() func(int64, int64, bool)) error {
+	st, err := currentHash(ctx, c.path, c.stat)
+	if err != nil {
+		return err
+	}
+	c.stat = st
+	if st.hash == c.old.Hash || !c.remoteChanged() || c.reviewed() {
+		return nil
+	}
+	// Without history, or after a lost reply, both sides can hold the same bytes. Compare before asking.
+	equal, known, err := listedMatch(ctx, c.path, st, c.r)
+	if err != nil {
+		return err
+	}
+	if now, err := snapOf(c.path); err != nil {
+		return err
+	} else if now != c.before {
+		return errLocalChanged
+	}
+	// "Equal" sets a new baseline, so a list from an earlier run is not enough for it: the server has to confirm.
+	if !known || (equal && !c.confirmed) {
+		digest := sha256.New()
+		if _, err := fetchRemote(ctx, s.client, s.a, s.pwd, c.r.URL, c.r.ETag, digest, progress()); err != nil {
+			return err
+		}
+		equal = st.hash == hex.EncodeToString(digest.Sum(nil))
+	}
+	c.equal = equal
+	return nil
+}
+
 // compareRemote settles every file the server has, and returns the remote deletions and downloads that are left to do.
+// The files that are here too are read, and compared, a few at once like downloads. Their results are used in order.
 func (s *syncRun) compareRemote(ctx context.Context, files []string) (deletions []string, downloads []pendingDownload, err error) {
-	checked := 0
-	// syncRemoteFile handles one file that the server has. A plain download is only listed, for downloadAll.
-	syncRemoteFile := func(rel string, r remoteFile) error {
+	// startFile does what needs no reading of the file. It returns the comparison to run, or nil when the file is settled.
+	// A plain download is only listed, for downloadAll.
+	startFile := func(rel string, r remoteFile) (*comparison, error) {
 		p := filepath.Join(s.local, filepath.FromSlash(rel))
 		if !within(s.local, p) || hasSymlinkComponent(s.local, rel) {
-			return errSpecialFile
+			return nil, errSpecialFile
 		}
 		if s.owner(rel) != rel {
-			return s.noPlace(ctx, rel)
+			return nil, s.noPlace(ctx, rel)
 		}
 		old := s.baselineByPath[rel]
 		info, statErr := os.Lstat(p)
 		exists := statErr == nil
 		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-			return statErr
+			return nil, statErr
 		}
 		before := fileSnap{}
 		if exists {
 			if info.IsDir() {
-				return errors.New("a local folder has the same name as this file")
+				return nil, errors.New("a local folder has the same name as this file")
 			}
 			if !info.Mode().IsRegular() {
-				return errSpecialFile
+				return nil, errSpecialFile
 			}
 			before = fileSnap{true, info.Size(), info.ModTime().UnixNano()}
 		}
@@ -797,100 +853,190 @@ func (s *syncRun) compareRemote(ctx context.Context, files []string) (deletions 
 		if d, ok := s.decisions[rel]; ok {
 			err := applyResolution(ctx, s.db, s.client, s.a, s.pwd, s.m.ID, rel, r, p, d, s.options)
 			if err != nil && stopsSync(err) {
-				return err // the choice waits for the next run
+				return nil, err // the choice waits for the next run
 			}
 			forgetResolution(s.m.ID, rel)
 			if err == nil {
-				return s.settled(ctx, rel)
+				return nil, s.settled(ctx, rel)
 			}
 			if !errors.Is(err, errReviewOutdated) {
-				return s.recordConflict(ctx, rel, "choice not applied: "+reasonFor(err))
+				return nil, s.recordConflict(ctx, rel, "choice not applied: "+reasonFor(err))
 			}
 			// After a lost reply the server already has the chosen version, so both sides are compared again.
 			differs = "choice not applied: " + err.Error()
 		}
-		remoteChanged := old.ETag == "" || r.ETag != old.ETag
-		if !exists && old.ETag != "" {
-			if remoteChanged {
-				return s.recordConflict(ctx, rel, "local file was deleted after the remote version changed; remote file preserved")
+		if !exists {
+			if old.ETag == "" {
+				downloads = append(downloads, pendingDownload{rel, p, r, before})
+			} else if r.ETag != old.ETag {
+				return nil, s.recordConflict(ctx, rel, "local file was deleted after the remote version changed; remote file preserved")
+			} else {
+				deletions = append(deletions, rel)
 			}
-			deletions = append(deletions, rel)
-			return nil
+			return nil, nil
 		}
-		if exists {
-			hash, err := cachedHash(ctx, s.db, s.stats, s.m.ID, rel, p)
+		return &comparison{
+			pendingDownload: pendingDownload{rel, p, r, before}, old: old, differs: differs,
+			listed: s.listed[rel], confirmed: s.listedNow(rel), stat: s.stats[rel], done: make(chan struct{}),
+		}, nil
+	}
+	// finishFile acts on what compare found.
+	finishFile := func(c *comparison) error {
+		if c.err != nil {
+			return c.err
+		}
+		rel, hash := c.rel, c.stat.hash
+		localChanged, remoteChanged := hash != c.old.Hash, c.remoteChanged()
+		switch {
+		case localChanged && remoteChanged:
+			if c.reviewed() {
+				s.held[rel] = true
+				s.conflicted++
+				return nil
+			}
+			if c.equal {
+				if err := saveBaseline(ctx, s.db, s.m.ID, rel, c.r.ETag, hash); err != nil {
+					return err
+				}
+				return s.settled(ctx, rel)
+			}
+			return s.recordConflict(ctx, rel, c.differs)
+		case localChanged:
+			s.options.logf("upload %s", rel)
+			etag, sent, err := upload(ctx, s.client, s.a, s.pwd, c.r.URL, c.path, c.old.ETag, hash, s.options.transfer("Uploading", rel, c.number, len(s.remote), c.before.size))
+			if errors.Is(err, errPrecondition) {
+				return s.recordConflict(ctx, rel, "remote changed during upload")
+			}
 			if err != nil {
 				return err
 			}
-			localChanged := hash != old.Hash
-			if localChanged && remoteChanged {
-				if c, ok := s.listed[rel]; ok && c.reason == differs && c.etag != "" && c.etag == r.ETag && c.hash == hash {
-					// An earlier run compared exactly these two versions. Other reasons are recorded without a comparison.
-					s.held[rel] = true
-					s.conflicted++
-					return nil
-				}
-				// Without history, or after a lost reply, both sides can hold the same bytes. Compare before asking.
-				equal, known, err := listedMatch(ctx, p, s.stats[rel], r)
-				if err != nil {
-					return err
-				}
-				if now, err := snapOf(p); err != nil {
-					return err
-				} else if now != before {
-					return errLocalChanged
-				}
-				// "Equal" sets a new baseline, so a list from an earlier run is not enough for it: the server has to confirm.
-				if !known || (equal && !s.listedNow(rel)) {
-					digest := sha256.New()
-					if _, err := fetchRemote(ctx, s.client, s.a, s.pwd, r.URL, r.ETag, digest, s.options.transfer("Comparing", rel, checked, len(s.remote), -1)); err != nil {
-						return err
-					}
-					equal = hash == hex.EncodeToString(digest.Sum(nil))
-				}
-				if equal {
-					if err := saveBaseline(ctx, s.db, s.m.ID, rel, r.ETag, hash); err != nil {
-						return err
-					}
-					return s.settled(ctx, rel)
-				}
-				return s.recordConflict(ctx, rel, differs)
-			}
-			if localChanged {
-				s.options.logf("upload %s", rel)
-				etag, sent, err := upload(ctx, s.client, s.a, s.pwd, r.URL, p, old.ETag, s.options.transfer("Uploading", rel, checked, len(s.remote), info.Size()))
-				if errors.Is(err, errPrecondition) {
-					return s.recordConflict(ctx, rel, "remote changed during upload")
-				}
-				if err != nil {
-					return err
-				}
-				s.uploaded++
-				// sent.hash is of the bytes sent, so an edit made during upload shows up as a local change next sync.
-				return s.transferred(ctx, rel, etag, sent)
-			}
-			if !remoteChanged {
-				return s.settled(ctx, rel)
-			}
+			s.uploaded++
+			// sent.hash is of the bytes sent, so an edit made during upload shows up as a local change next sync.
+			return s.transferred(ctx, rel, etag, sent)
+		case !remoteChanged:
+			return s.settled(ctx, rel)
 		}
-		downloads = append(downloads, pendingDownload{rel, p, r, before})
+		downloads = append(downloads, c.pendingDownload)
 		return nil
 	}
-	for _, rel := range files {
-		if ctx.Err() != nil {
-			return nil, nil, ctx.Err()
-		}
-		checked++
+
+	// The status line belongs to the comparison this goroutine waits for; shown is its number, 0 while it does other work.
+	var status sync.Mutex
+	shown, number := 0, 0
+	show := func(n int) {
+		status.Lock()
+		defer status.Unlock()
+		shown = n
+	}
+	announce := func(rel string, n int) {
 		if s.options.activity != nil {
-			s.options.activity(rel + "\n" + fmt.Sprintf("Checking remote file %d of %d", checked, len(s.remote)))
-		}
-		if s.isHeld(rel) {
-			continue
-		}
-		if err := s.problem(ctx, rel, syncRemoteFile(rel, s.remote[rel])); err != nil {
-			return nil, nil, err
+			s.options.activity(rel + "\n" + fmt.Sprintf("Checking remote file %d of %d", n, len(s.remote)))
 		}
 	}
+	// progressOf returns the maker of the progress callback for one download. It runs on the comparing goroutine.
+	progressOf := func(rel string, n int) func() func(int64, int64, bool) {
+		return func() func(int64, int64, bool) {
+			status.Lock()
+			defer status.Unlock()
+			options := s.options
+			if options.activity != nil {
+				options.activity = func(text string) {
+					if shown == n {
+						s.options.activity(text)
+					}
+				}
+			}
+			report := options.transfer("Comparing", rel, n, len(s.remote), -1)
+			if report == nil {
+				return nil
+			}
+			return func(current, total int64, done bool) {
+				status.Lock()
+				defer status.Unlock()
+				if shown == n {
+					report(current, total, done)
+				}
+			}
+		}
+	}
+	// compareAll works off a list. It returns the first error that ends the run, and never before every comparison has ended.
+	compareAll := func(list []string, workers int) error {
+		workCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		var stop error
+		stopRun := func(err error) {
+			if err != nil && stop == nil {
+				stop = err
+				cancel()
+			}
+		}
+		var running []*comparison // oldest first, at most workers
+		for {
+			for len(running) < workers && len(list) > 0 && stop == nil && ctx.Err() == nil {
+				rel := list[0]
+				list = list[1:]
+				number++
+				if len(running) == 0 {
+					announce(rel, number)
+				}
+				if s.isHeld(rel) {
+					continue
+				}
+				c, err := startFile(rel, s.remote[rel])
+				if c == nil {
+					stopRun(s.problem(ctx, rel, err))
+					continue
+				}
+				c.number = number
+				running = append(running, c)
+				progress := progressOf(rel, c.number)
+				go func() {
+					defer close(c.done)
+					c.err = s.compare(workCtx, c, progress)
+				}()
+			}
+			if len(running) == 0 {
+				break
+			}
+			c := running[0]
+			running = running[1:]
+			announce(c.rel, c.number)
+			show(c.number)
+			<-c.done
+			show(0)
+			// A hash that was read is kept also when the run stops, so the next one need not read the file again.
+			err := storeHash(context.WithoutCancel(ctx), s.db, s.stats, s.m.ID, c.rel, c.stat)
+			// After a stop or a pause, an error only says that the work was cut off. The next run takes the file up again.
+			if stop != nil || ctx.Err() != nil {
+				continue
+			}
+			if err == nil {
+				err = finishFile(c)
+			}
+			stopRun(s.problem(ctx, c.rel, err))
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return stop
+	}
+	var small, large []string
+	for _, rel := range files {
+		if size := s.remote[rel].Size; size >= 0 && size <= smallDownload {
+			small = append(small, rel)
+		} else {
+			large = append(large, rel)
+		}
+	}
+	if err := compareAll(small, downloadWorkers); err != nil {
+		return nil, nil, err
+	}
+	if err := compareAll(large, 1); err != nil {
+		return nil, nil, err
+	}
+	// Small files went first; the later steps go by name.
+	slices.Sort(deletions)
+	slices.SortFunc(downloads, func(a, b pendingDownload) int { return strings.Compare(a.rel, b.rel) })
 	return deletions, downloads, nil
 }
 
@@ -1264,7 +1410,14 @@ func (s *syncRun) uploadNewLocal(ctx context.Context, newDirs, newFiles []string
 			return err
 		}
 		s.options.logf("upload %s", rel)
-		etag, sent, err := upload(ctx, s.client, s.a, s.pwd, target, p, "*", s.options.transfer("Uploading", rel, number, len(newFiles), size))
+		if s.options.activity != nil {
+			s.options.activity(rel + "\n" + fmt.Sprintf("Reading before upload · %d of %d files", number, len(newFiles)))
+		}
+		hash, err := cachedHash(ctx, s.db, s.stats, s.m.ID, rel, p) // sent along, so it is needed before the upload
+		if err != nil {
+			return err
+		}
+		etag, sent, err := upload(ctx, s.client, s.a, s.pwd, target, p, "*", hash, s.options.transfer("Uploading", rel, number, len(newFiles), size))
 		if errors.Is(err, errPrecondition) {
 			return s.recordConflict(ctx, rel, "remote file already exists")
 		}
@@ -1612,23 +1765,40 @@ func recordConflictAt(ctx context.Context, db *sql.DB, id, rel, reason, etag, ha
 }
 
 // cachedHash returns the file's hash, reusing the stored one while size and mtime are unchanged.
-// shortcut: trusts size+mtime, so a same-size rewrite within the same mtime tick is missed; upgrade to rehash on any stat change if that ever matters.
 func cachedHash(ctx context.Context, db *sql.DB, stats map[string]fileStat, id, rel, p string) (string, error) {
-	info, err := os.Stat(p)
+	st, err := currentHash(ctx, p, stats[rel])
 	if err != nil {
 		return "", err
 	}
+	return st.hash, storeHash(ctx, db, stats, id, rel, st)
+}
+
+// currentHash returns known while size and mtime still match the file, else it reads the file.
+// shortcut: trusts size+mtime, so a same-size rewrite within the same mtime tick is missed; upgrade to rehash on any stat change if that ever matters.
+func currentHash(ctx context.Context, p string, known fileStat) (fileStat, error) {
+	info, err := os.Stat(p)
+	if err != nil {
+		return known, err
+	}
 	mtime := info.ModTime().UnixNano()
-	if st, ok := stats[rel]; ok && st.size == info.Size() && st.mtime == mtime {
-		return st.hash, nil
+	if known.hash != "" && known.size == info.Size() && known.mtime == mtime {
+		return known, nil
 	}
 	h, err := fileHash(ctx, p)
 	if err != nil {
-		return "", err
+		return known, err
 	}
-	stats[rel] = fileStat{info.Size(), mtime, h}
-	_, err = db.ExecContext(ctx, "INSERT OR REPLACE INTO filestat(mapping_id,path,size,mtime,hash) VALUES(?,?,?,?,?)", id, rel, info.Size(), mtime, h)
-	return h, err
+	return fileStat{info.Size(), mtime, h}, nil
+}
+
+// storeHash saves what currentHash returned, when it is new.
+func storeHash(ctx context.Context, db *sql.DB, stats map[string]fileStat, id, rel string, st fileStat) error {
+	if stats[rel] == st {
+		return nil
+	}
+	stats[rel] = st
+	_, err := db.ExecContext(ctx, "INSERT OR REPLACE INTO filestat(mapping_id,path,size,mtime,hash) VALUES(?,?,?,?,?)", id, rel, st.size, st.mtime, st.hash)
+	return err
 }
 
 func fileHash(ctx context.Context, p string) (string, error) { return fileSum(ctx, p, sha256.New()) }
@@ -1644,10 +1814,8 @@ func fileSum(ctx context.Context, p string, h hash.Hash) (string, error) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		start := time.Now()
 		n, err := f.Read(buf)
-		h.Write(buf[:n])
-		cpuPause(ctx, time.Since(start))
+		hashPiece(ctx, h, buf[:n])
 		if errors.Is(err, io.EOF) {
 			break
 		}

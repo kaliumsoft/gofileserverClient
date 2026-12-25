@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,7 +24,8 @@ type progressReader struct {
 	total int64
 	cb    func(int64, int64, bool)
 	touch func()
-	short error // replaces io.EOF when the data ends before total
+	short error        // replaces io.EOF when the data ends before total
+	check func() error // runs when all of total has arrived; on an error the last bytes are not handed over
 }
 
 // stallTimeout cancels a transfer that moves no bytes for this long.
@@ -51,6 +53,11 @@ func stalled(err error, parent, guard context.Context) error {
 func (r *progressReader) Read(p []byte) (int, error) {
 	n, err := r.r.Read(p)
 	r.n += int64(n)
+	if n > 0 && r.check != nil && r.n >= r.total {
+		if e := r.check(); e != nil {
+			return 0, e
+		}
+	}
 	if n > 0 && r.touch != nil {
 		r.touch()
 	}
@@ -220,9 +227,27 @@ func download(ctx context.Context, c *http.Client, a Account, pwd []byte, remote
 	return fileStat{info.Size(), info.ModTime().UnixNano(), hex.EncodeToString(digest.Sum(nil))}, err
 }
 
+// errHashOutdated means the file no longer has the hash that was announced for it.
+var errHashOutdated = errors.New("local file changed after it was hashed")
+
+// emptyHash is the SHA256 of no bytes.
+var emptyHash = fmt.Sprintf("%x", sha256.Sum256(nil))
+
 // upload sends the file and returns the ETag from the PUT response and the hash of the bytes sent.
 // Both describe exactly the version the server stored, so the baseline cannot name another writer's version.
-func upload(parent context.Context, c *http.Client, a Account, pwd []byte, remote, local, etag string, progress func(int64, int64, bool)) (string, fileStat, error) {
+// sum is the SHA256 the file is expected to have. It goes along as OC-Checksum, which Nextcloud stores without a check and
+// other clients then verify, so a file with other bytes is never sent completely with it. Such a file is sent once more
+// without the header, so that one that is written all the time still uploads.
+func upload(parent context.Context, c *http.Client, a Account, pwd []byte, remote, local, etag, sum string, progress func(int64, int64, bool)) (string, fileStat, error) {
+	newETag, sent, err := put(parent, c, a, pwd, remote, local, etag, sum, progress)
+	if errors.Is(err, errHashOutdated) {
+		return put(parent, c, a, pwd, remote, local, etag, "", progress)
+	}
+	return newETag, sent, err
+}
+
+// put is one attempt of upload. Without sum it sends no checksum.
+func put(parent context.Context, c *http.Client, a Account, pwd []byte, remote, local, etag, sum string, progress func(int64, int64, bool)) (string, fileStat, error) {
 	f, e := os.Open(local)
 	if e != nil {
 		return "", fileStat{}, e
@@ -232,11 +257,25 @@ func upload(parent context.Context, c *http.Client, a Account, pwd []byte, remot
 	if e != nil {
 		return "", fileStat{}, e
 	}
+	// An empty body has no last bytes to hold back.
+	if info.Size() == 0 && sum != "" && sum != emptyHash {
+		return "", fileStat{}, errHashOutdated
+	}
 	ctx, touch, done := stallGuard(parent)
 	defer done()
 	digest := sha256.New()
 	// Only the announced size: what another program appends meanwhile goes with the next sync.
 	reader := &progressReader{r: io.TeeReader(io.LimitReader(f, info.Size()), digest), total: info.Size(), cb: progress, short: errLocalChanged}
+	var outdated atomic.Bool // the transport reads the body on its own goroutine
+	if sum != "" {
+		reader.check = func() error {
+			if hex.EncodeToString(digest.Sum(nil)) == sum {
+				return nil
+			}
+			outdated.Store(true)
+			return errHashOutdated
+		}
+	}
 	reader.touch = func() {
 		limit := stallTimeout
 		if reader.n >= info.Size() {
@@ -251,6 +290,9 @@ func upload(parent context.Context, c *http.Client, a Account, pwd []byte, remot
 	}
 	req.SetBasicAuth(a.Username, string(pwd))
 	req.ContentLength = info.Size()
+	if sum != "" {
+		req.Header.Set("OC-Checksum", "SHA256:"+sum)
+	}
 	if modified := info.ModTime().Unix(); modified > 0 {
 		req.Header.Set("X-OC-MTime", strconv.FormatInt(modified, 10))
 	}
@@ -260,6 +302,13 @@ func upload(parent context.Context, c *http.Client, a Account, pwd []byte, remot
 		req.Header.Set("If-Match", etag)
 	}
 	res, e := c.Do(req)
+	if outdated.Load() {
+		// The last bytes were held back, so whatever came back is about an unfinished upload.
+		if e == nil {
+			res.Body.Close()
+		}
+		return "", fileStat{}, errHashOutdated
+	}
 	if e != nil {
 		// A file that cannot be read or that got shorter also breaks the request, but the connection is fine.
 		var unreadable *os.PathError
