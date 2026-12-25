@@ -200,6 +200,7 @@ func applyResolution(ctx context.Context, db *sql.DB, c *http.Client, a Account,
 		// The trash keeps the local version, so a wrong click can be undone.
 		options.logf("resolve %s: move local to trash", rel)
 		if err := trashItem(p); err != nil {
+			// %v on purpose: with %w, reasonFor would show only the cause and drop this text.
 			return fmt.Errorf("local file could not be moved to trash: %v", err)
 		}
 		if err := os.Rename(incoming, p); err != nil {
@@ -219,6 +220,7 @@ func applyResolution(ctx context.Context, db *sql.DB, c *http.Client, a Account,
 	}
 	if err := os.Rename(incoming, p); err != nil {
 		if rerr := os.Rename(copyPath, p); rerr != nil {
+			// %v on purpose: with %w, reasonFor would not say where the local file is now.
 			return fmt.Errorf("keep both failed (%v) and local file could not be restored from %s: %v", err, copyPath, rerr)
 		}
 		return fmt.Errorf("keep both: put download in place, local file restored: %w", err)

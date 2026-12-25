@@ -87,13 +87,14 @@ func cpuTicks() int64 {
 }
 
 func (Service) Stats() AppStats {
-	statsMu.Lock()
-	defer statsMu.Unlock()
+	// Sampled before the lock: a slow /proc read must not hold up another caller.
 	now := time.Now()
 	ticks, down, up := cpuTicks(), downBytes.Load(), upBytes.Load()
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	s := AppStats{MemMB: float64(m.Alloc) / (1 << 20)}
+	statsMu.Lock()
+	defer statsMu.Unlock()
 	if sec := now.Sub(prevStats.at).Seconds(); !prevStats.at.IsZero() && sec > 0 {
 		// shortcut: assumes 100 clock ticks per second (Linux default); upgrade to sysconf(_SC_CLK_TCK) if another platform matters.
 		s.CPU = float64(ticks-prevStats.ticks) / 100 / sec * 100
@@ -103,6 +104,9 @@ func (Service) Stats() AppStats {
 	if ticks < 0 {
 		s.CPU = -1 // unknown: the page hides it
 	}
-	prevStats.at, prevStats.ticks, prevStats.down, prevStats.up = now, ticks, down, up
+	// A concurrent call may have stored a later sample already; keep that one.
+	if now.After(prevStats.at) {
+		prevStats.at, prevStats.ticks, prevStats.down, prevStats.up = now, ticks, down, up
+	}
 	return s
 }

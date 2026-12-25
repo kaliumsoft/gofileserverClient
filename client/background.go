@@ -28,14 +28,7 @@ func startBackgroundSync() {
 	desktop.Lock()
 	desktop.base = ctx // also cancels runs that are started after quit began
 	desktop.Unlock()
-	// Quit cancels runs but keeps folders as they are, so they resume on next start.
-	mygo.App.OnQuit(func() {
-		cancel()
-		stopRunning("")
-		if left := desktop.wait(quitWait); left > 0 {
-			log.Printf("quit did not wait for %d sync runs", left)
-		}
-	})
+	mygo.App.OnQuit(func() { quitSync(cancel) })
 	mygo.Network.OnChanged(func(status mygo.NetworkStatus) {
 		if !status.Online {
 			emitSyncUpdate(SyncUpdate{State: "offline", Message: "Offline; changes will reconcile after reconnect"})
@@ -58,6 +51,15 @@ func startBackgroundSync() {
 			}
 		}
 	}()
+}
+
+// quitSync cancels runs but keeps folders as they are, so they resume on next start.
+func quitSync(cancel context.CancelFunc) {
+	cancel()
+	stopRunning("")
+	if left := desktop.wait(quitWait); left > 0 {
+		log.Printf("quit did not wait for %d sync runs", left)
+	}
 }
 
 // stopped also covers a nil ctx: background sync never started, as in the CLI.
