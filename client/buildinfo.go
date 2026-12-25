@@ -9,7 +9,7 @@ var (
 	buildDate = "unknown"
 )
 
-// BuildInfo says which build is running, for the footer of the window.
+// BuildInfo says which build is running, for the footer and the About tab.
 type BuildInfo struct {
 	Version string `json:"version"`
 	Commit  string `json:"commit"`

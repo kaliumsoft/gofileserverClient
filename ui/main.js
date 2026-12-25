@@ -169,7 +169,7 @@ function setStatus(text = "", isError = false) {
 // The "Error:" word marks an error for people who cannot tell the color.
 function showError(error) { setStatus("Error: " + (error.message ?? error), true); }
 
-// Tabs: Activity, Search, Settings, Messages. Only one panel is shown at a time.
+// Tabs: Activity, Search, Settings, Conflicts, About. Only one panel is shown at a time.
 function showTab(name) {
   setStatus();
   for (const tab of document.querySelectorAll(".tab")) {
@@ -1045,11 +1045,37 @@ mygo.on("sync:update", update => {
   refresh().catch(showError);
 });
 
-// Debug footer: the build, read once.
+// The build, read once, for the debug footer and the About tab.
 call("BuildInfo").then((b) => {
   $("#build-info").textContent = `commit ${b.commit.slice(0, 7)} · built ${b.date}`;
   $("#build-info").title = `commit ${b.commit}\nbuilt ${b.date}`;
+  $("#about-version").textContent = b.version;
+  $("#about-commit").textContent = b.commit;
+  $("#about-date").textContent = b.date;
 }).catch(() => {});
+
+$("#check-update").onclick = async () => {
+  const button = $("#check-update");
+  const status = $("#update-status");
+  button.disabled = true;
+  button.title = "A check is already running.";
+  status.classList.remove("has-error");
+  status.textContent = "Checking…";
+  try {
+    const { state, latest } = await call("CheckForUpdate");
+    status.textContent = {
+      current: `You have the latest version (${latest}).`,
+      newer: `Version ${latest} is available. You have ${$("#about-version").textContent}.`,
+      development: `This is a development build, newer than the latest release (${latest}).`,
+      unknown: `The latest release is ${latest}. This build has no version number to compare.`,
+    }[state];
+  } catch (error) {
+    status.classList.add("has-error");
+    status.textContent = error.message ?? error;
+  }
+  button.disabled = false;
+  button.title = "";
+};
 
 // Debug footer: app CPU, memory and transfer rates, refreshed every 2 seconds.
 setInterval(async () => {

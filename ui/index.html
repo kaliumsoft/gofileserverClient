@@ -21,6 +21,7 @@
         <button type="button" class="tab" role="tab" data-tab="search" aria-controls="panel-search" aria-selected="false">Search</button>
         <button type="button" class="tab" role="tab" data-tab="settings" aria-controls="panel-settings" aria-selected="false">Settings<span class="tab-dot" aria-hidden="true" hidden></span><span class="visually-hidden"></span></button>
         <button type="button" class="tab" role="tab" data-tab="messages" aria-controls="panel-messages" aria-selected="false">Conflicts<span class="tab-dot" aria-hidden="true" hidden></span><span class="visually-hidden"></span></button>
+        <button type="button" class="tab" role="tab" data-tab="about" aria-controls="panel-about" aria-selected="false">About</button>
       </nav>
       <pre id="status" role="status" aria-live="polite" tabindex="0"></pre>
       </div>
@@ -118,6 +119,21 @@
         <div class="section-heading"><div><h2>Conflicts and sync problems</h2><p>Files needing review stay in place on both sides. A choice applies at the next sync.</p></div></div>
         <dl id="conflict-help" class="conflict-help" hidden></dl>
         <ul id="conflict-list" class="conflict-list"><li class="empty">Loading…</li></ul>
+      </section>
+      </div>
+      <div class="tab-panel" id="panel-about" role="tabpanel" hidden>
+      <section>
+        <div class="section-heading"><div><h2>About</h2><p>GoFileServer Sync keeps folders on this device and on your servers in sync.</p></div></div>
+        <dl class="conflict-help">
+          <dt>Version</dt><dd id="about-version">unknown</dd>
+          <dt>Commit</dt><dd id="about-commit">unknown</dd>
+          <dt>Built (UTC)</dt><dd id="about-date">unknown</dd>
+        </dl>
+        <div class="folder-actions">
+          <button id="check-update" type="button">Check for updates</button>
+          <span class="hint">Only when you click, this asks GitHub for the list of released versions.</span>
+        </div>
+        <p id="update-status" class="settings-status" role="status" aria-live="polite"></p>
       </section>
       </div>
         <dialog id="folders-dialog" aria-labelledby="folders-title">
