@@ -1,5 +1,5 @@
 ---
-name: GoFileServer Sync
+name: KaliumDrive
 description: A quiet desktop interface for safe GoFileServer folder sync.
 colors:
   primary: "#92d8bd"
@@ -58,7 +58,7 @@ components:
     height: "42px"
 ---
 
-# Design System: GoFileServer Sync
+# Design System: KaliumDrive
 
 ## Summary
 

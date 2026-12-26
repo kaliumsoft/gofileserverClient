@@ -1,10 +1,11 @@
 {
-  "name": "GoFileServer Sync",
-  "identifier": "dev.bartsch.gofileserver-sync",
+  "name": "KaliumDrive",
+  "identifier": "dev.kaliumsoft.kaliumdrive",
+  "icon": "scripts/icon.png",
   "out": "build",
   "macos": {
     "infoPlist": {
-      "NSLocalNetworkUsageDescription": "GoFileServer Sync connects to your server, which can be in your local network."
+      "NSLocalNetworkUsageDescription": "KaliumDrive connects to your server, which can be in your local network."
     }
   }
 }

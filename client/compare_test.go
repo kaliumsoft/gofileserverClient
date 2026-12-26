@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"gofileserverclient/storage"
+	"kaliumdrive/storage"
 )
 
 func shaOf(data string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(data))) }

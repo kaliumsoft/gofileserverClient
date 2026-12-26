@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=KaliumDrive
+Comment=Sync folders with your server
+Exec=kaliumdrive
+Icon=kaliumdrive
+Terminal=false
+Categories=Network;FileTransfer;

@@ -1152,27 +1152,24 @@ call("BuildInfo").then((b) => {
 
 call("License").then((text) => { $("#license-text").textContent = text; }).catch(showError);
 
+mygo.on("update:download", tag => {
+  $("#update-status").textContent = tag ? `Downloading and verifying ${tag}…` : "";
+});
 $("#check-update").onclick = async () => {
   const button = $("#check-update");
   const status = $("#update-status");
   button.disabled = true;
-  button.title = "A check is already running.";
-  status.classList.remove("has-error");
+  button.title = "An update check is running.";
   status.textContent = "Checking…";
   try {
-    const { state, latest } = await call("CheckForUpdate");
-    status.textContent = {
-      current: `You have the latest version (${latest}).`,
-      newer: `Version ${latest} is available. You have ${$("#about-version").textContent}.`,
-      development: `This is a development build, newer than the latest release (${latest}).`,
-      unknown: `The latest release is ${latest}. This build has no version number to compare.`,
-    }[state];
+    await call("CheckForUpdate");
+    status.textContent = "";
   } catch (error) {
-    status.classList.add("has-error");
     status.textContent = error.message ?? error;
+  } finally {
+    button.disabled = false;
+    button.title = "";
   }
-  button.disabled = false;
-  button.title = "";
 };
 
 // Debug footer: app CPU, memory and transfer rates, refreshed every 2 seconds.

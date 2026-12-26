@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"gofileserverclient/exclusions"
+	"kaliumdrive/exclusions"
 )
 
 // FolderNode is one remote subfolder shown in the folder selection tree.

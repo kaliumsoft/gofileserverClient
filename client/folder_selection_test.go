@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"gofileserverclient/exclusions"
+	"kaliumdrive/exclusions"
 )
 
 func TestSelectionRules(t *testing.T) {

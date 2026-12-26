@@ -139,7 +139,7 @@ func cliPause(ctx context.Context, args []string) error {
 		return nil
 	}
 	if len(args) != 2 || args[1] == "" {
-		return fmt.Errorf("usage: gofileserver-sync %s MAPPING_ID|--all", args[0])
+		return fmt.Errorf("usage: kaliumdrive %s MAPPING_ID|--all", args[0])
 	}
 	if err := setPaused(ctx, args[1], paused); err != nil {
 		return err
@@ -150,7 +150,7 @@ func cliPause(ctx context.Context, args []string) error {
 
 func cliRemoveAccount(ctx context.Context, args []string) error {
 	if len(args) != 2 {
-		return fmt.Errorf("usage: gofileserver-sync remove-account ACCOUNT_ID")
+		return fmt.Errorf("usage: kaliumdrive remove-account ACCOUNT_ID")
 	}
 	return removeAccount(ctx, args[1])
 }
@@ -165,12 +165,12 @@ func cliSaveAccount(ctx context.Context, args []string) error {
 	}
 	if args[0] == "edit-account" {
 		if len(args) != 4 || args[1] == "" {
-			return fmt.Errorf("usage: gofileserver-sync edit-account ACCOUNT_ID SERVER USERNAME")
+			return fmt.Errorf("usage: kaliumdrive edit-account ACCOUNT_ID SERVER USERNAME")
 		}
 		id = args[1]
 		args = args[1:]
 	} else if len(args) != 3 {
-		return fmt.Errorf("usage: gofileserver-sync add-account SERVER USERNAME")
+		return fmt.Errorf("usage: kaliumdrive add-account SERVER USERNAME")
 	}
 	var password []byte
 	var err error
@@ -191,7 +191,7 @@ func cliSaveAccount(ctx context.Context, args []string) error {
 
 func cliAddMapping(ctx context.Context, args []string) error {
 	if len(args) != 4 {
-		return fmt.Errorf("usage: gofileserver-sync add-mapping ACCOUNT_ID REMOTE_PATH LOCAL_PATH")
+		return fmt.Errorf("usage: kaliumdrive add-mapping ACCOUNT_ID REMOTE_PATH LOCAL_PATH")
 	}
 	return addMapping(ctx, args[1], args[2], args[3])
 }
@@ -209,7 +209,7 @@ func printCLIResult(result any, jsonOutput bool, unlisted error) error {
 	switch rows := result.(type) {
 	case []Account:
 		if len(rows) == 0 {
-			fmt.Println("No accounts yet. Add one with: gofileserver-sync add-account SERVER USERNAME < password.txt")
+			fmt.Println("No accounts yet. Add one with: kaliumdrive add-account SERVER USERNAME < password.txt")
 		}
 		for _, row := range rows {
 			label := row.Username + " @ " + row.Server
@@ -220,7 +220,7 @@ func printCLIResult(result any, jsonOutput bool, unlisted error) error {
 		}
 	case []Mapping:
 		if len(rows) == 0 {
-			fmt.Println("No sync folders yet. Add one with: gofileserver-sync add-mapping ACCOUNT_ID REMOTE_PATH LOCAL_PATH")
+			fmt.Println("No sync folders yet. Add one with: kaliumdrive add-mapping ACCOUNT_ID REMOTE_PATH LOCAL_PATH")
 		}
 		for _, row := range rows {
 			state := "active"
@@ -241,7 +241,7 @@ func printCLIResult(result any, jsonOutput bool, unlisted error) error {
 		}
 	case []SyncResult:
 		if len(rows) == 0 {
-			fmt.Println("No sync folders configured. Add one with: gofileserver-sync add-mapping ACCOUNT_ID REMOTE_PATH LOCAL_PATH")
+			fmt.Println("No sync folders configured. Add one with: kaliumdrive add-mapping ACCOUNT_ID REMOTE_PATH LOCAL_PATH")
 		}
 		for _, row := range rows {
 			fmt.Printf("%s: %s\n", row.MappingID, row.Message)
@@ -275,14 +275,14 @@ func failedErr(n int) error {
 }
 
 func printCLIHelp() {
-	fmt.Print(`GoFileServer Sync
+	fmt.Print(`KaliumDrive
 
 Usage:
-  gofileserver-sync <command> [arguments] [--json] [--config DIR]
+  kaliumdrive <command> [arguments] [--json] [--config DIR]
 
-  --config DIR  use DIR for settings and credentials (default: ~/.config/gofileserver-sync,
-                on macOS ~/Library/Application Support/gofileserver-sync,
-                on Windows %AppData%\gofileserver-sync)
+  --config DIR  use DIR for settings and credentials (default: ~/.config/kaliumdrive,
+                on macOS ~/Library/Application Support/kaliumdrive,
+                on Windows %AppData%\kaliumdrive)
 
 Commands:
   accounts                                  List saved accounts
@@ -302,9 +302,9 @@ Commands:
   help                                      Show this help
 
 Examples:
-  gofileserver-sync add-account https://files.example.org alice
-  gofileserver-sync add-mapping ACCOUNT_ID Documents/Projects ~/Projects
-  gofileserver-sync sync --verbose --progress
-  gofileserver-sync mappings --json
+  kaliumdrive add-account https://files.example.org alice
+  kaliumdrive add-mapping ACCOUNT_ID Documents/Projects ~/Projects
+  kaliumdrive sync --verbose --progress
+  kaliumdrive mappings --json
 `)
 }

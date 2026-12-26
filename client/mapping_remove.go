@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"gofileserverclient/exclusions"
-	"gofileserverclient/storage"
+	"kaliumdrive/exclusions"
+	"kaliumdrive/storage"
 )
 
 // removing has the IDs of folders that are being removed or are gone: nothing starts a sync or a watcher

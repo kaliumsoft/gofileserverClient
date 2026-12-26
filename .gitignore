@@ -1,7 +1,5 @@
-/gofileserver-sync
-/gofileserver-sync.exe
-/gofileserverclient
-/gofileserverclient.exe
+/kaliumdrive
+/kaliumdrive.exe
 /dist/
 /mygo_windows_*.syso
 .omc/
@@ -11,3 +9,7 @@ __pycache__/
 /go.work
 /go.work.sum
 /graphify-out/
+/gofileserver-sync
+/gofileserver-sync.exe
+/gofileserverclient
+/gofileserverclient.exe

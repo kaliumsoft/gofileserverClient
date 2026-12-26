@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Model-based sync fuzzer for gofileserver-sync.
+"""Model-based sync fuzzer for kaliumdrive.
 
 Random edits on the local folder and directly on WebDAV, then a real CLI
 `sync`, then an oracle check: local tree, server tree and the model must
@@ -534,7 +534,7 @@ class Fuzzer:
             f.write(f"rc={rc}\n{out}")
         with open(os.path.join(d, "model.json"), "w") as f:
             json.dump({"files": self.files, "kept": sorted(self.kept)}, f, indent=1, sort_keys=True)
-        src = os.path.join(self.a.home, ".config", "gofileserver-sync", "mappings", self.a.mapping + ".sqlite3")
+        src = os.path.join(self.a.home, ".config", "kaliumdrive", "mappings", self.a.mapping + ".sqlite3")
         if os.path.exists(src):
             s = sqlite3.connect(src)
             t = sqlite3.connect(os.path.join(d, "mapping.sqlite3"))
@@ -616,7 +616,7 @@ def main():
     p.add_argument("--user", required=True)
     p.add_argument("--remote", required=True, help="fresh folder under the user folder, e.g. fuzz/run1")
     p.add_argument("--local", required=True, help="local folder the mapping points at (must be empty)")
-    p.add_argument("--cli", required=True, help="path to gofileserver-sync binary")
+    p.add_argument("--cli", required=True, help="path to kaliumdrive binary")
     p.add_argument("--mapping", required=True, help="mapping ID for --remote <-> --local in the isolated HOME")
     p.add_argument("--home", required=True, help="isolated HOME for the CLI; never the real HOME")
     p.add_argument("--out", required=True, help="evidence and log directory")

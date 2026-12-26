@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"gofileserverclient/storage"
+	"kaliumdrive/storage"
 )
 
 // storedListing is the content of one server folder as an earlier run listed it, with the ETag its parent's list showed then.

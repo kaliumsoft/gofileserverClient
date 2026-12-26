@@ -3,7 +3,7 @@ package main
 import (
 	"embed"
 
-	"gofileserverclient/client"
+	"kaliumdrive/client"
 )
 
 //go:embed ui/* LICENSE

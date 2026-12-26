@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/egoist/mygo"
-	"gofileserverclient/exclusions"
+	"kaliumdrive/exclusions"
 	"net/http"
 	"os"
 	"path/filepath"

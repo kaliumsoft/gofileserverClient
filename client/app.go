@@ -121,7 +121,7 @@ func (Service) SetStartAtLogin(enabled bool) error {
 }
 
 // appConfigName is the config folder name, fixed for every build name.
-const appConfigName = "gofileserver-sync"
+const appConfigName = "kaliumdrive"
 
 // Run starts the command line when arguments are given, else the desktop app with the pages and the LICENSE file in web.
 func Run(web fs.FS) {
@@ -133,6 +133,13 @@ func Run(web fs.FS) {
 			log.Fatal(err)
 		}
 		dir = filepath.Join(base, appConfigName)
+		if err := migrateProfile(base); err != nil {
+			if len(args) > 0 {
+				log.Fatal(err)
+			}
+			failStart(dir, err)
+			return
+		}
 	}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
@@ -174,14 +181,22 @@ func Run(web fs.FS) {
 		// A start at sign-in stays in the tray. startTray shows the window if it gets no icon.
 		on, err := Service{}.TrayHideEnabled()
 		hidden := mygo.App.WasOpenedAtLogin() && hideToTray(on && err == nil, true, trayHostAvailable(), false)
-		win := mygo.NewWindow(mygo.WindowOptions{Title: "GoFileServer Sync", Width: 900, Height: 720, Hidden: hidden})
+		win := mygo.NewWindow(mygo.WindowOptions{Title: "KaliumDrive", Width: 900, Height: 720, Hidden: hidden})
 		win.Page().LoadURL("gfsync://localhost/ui/")
 		mygo.App.OnSecondInstance(func([]string, string) {
 			win.Restore()
 			win.Show() // also focuses
 		})
+		if !separate {
+			if err := migrateLogin(); err != nil {
+				mygo.Dialog.Error("Check start at sign-in", err.Error())
+			}
+		}
 		startTray(win)
 		startBackgroundSync()
+		if !separate && stableTag.MatchString(version) {
+			go checkUpdate(context.Background(), false)
+		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
@@ -194,7 +209,7 @@ func failStart(dir string, err error) {
 	text := fmt.Sprintf("%s\n\n%v", filepath.Join(dir, "settings.db"), err)
 	log.Print("cannot read settings: ", text)
 	mygo.App.WhenReady(func() {
-		mygo.Dialog.Error("GoFileServer Sync cannot read its settings", text)
+		mygo.Dialog.Error("KaliumDrive cannot read its settings", text)
 		mygo.App.Exit(1)
 	})
 	if err := mygo.App.Run(); err != nil {

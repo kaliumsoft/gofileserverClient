@@ -1,13 +1,35 @@
-# GoFileServer Sync
+# KaliumDrive
 
-[Website](https://kaliumsoft.dev/gofileserverclient/) · [Downloads](https://github.com/kaliumsoft/gofileserverClient/releases/latest)
+[Website](https://kaliumsoft.dev/kaliumdrive/) · [Downloads](https://github.com/kaliumsoft/KaliumDrive/releases/latest)
 
 Desktop and CLI client for [GoFileServer](https://github.com/kaliumsoft/goFileServer),
 built in Go with [MyGo](https://github.com/egoist/mygo). The UI uses MyGo's
 system webview. Account passwords use MyGo's OS credential vault and never
 enter the SQLite database. When no OS credential vault is available, passwords
 are stored as plaintext files under the user's config directory with owner-only
-permissions (`~/.config/gofileserver-sync/credentials` on Linux).
+permissions (`~/.config/kaliumdrive/credentials` on Linux).
+
+## Install
+
+Quit GoFileServer Sync first. The first launch moves its default configuration
+to `kaliumdrive` if the destination is missing or empty. Custom `--config`
+paths stay in place. Accounts, folder history and passwords carry over.
+Remove old portable binaries yourself and update scripts to the new command.
+On macOS, remove any old development build from Login Items.
+
+- Windows x64 — run setup for your account or choose all users. A portable ZIP includes both the app and CLI.
+- macOS 13 or later — open the universal DMG and drag KaliumDrive to Applications.
+- Linux amd64 and arm64 — choose the DEB, RPM, portable tarball or bundled shell installer. For ARM64 substitute `arm64` for `amd64` below.
+
+```sh
+# For your account
+sh kaliumdrive-linux-amd64-install.sh --user
+# Or for all users
+sudo sh kaliumdrive-linux-amd64-install.sh
+```
+
+Append `--uninstall` to the same command to remove the shell installation.
+Turn off start at sign-in before uninstalling. Settings and synced files remain.
 
 ## Run
 
@@ -19,24 +41,23 @@ SQLite is compiled into the executable through `modernc.org/sqlite`.
 No SQLite shared library or extraction step is needed.
 
 ```sh
-CGO_ENABLED=0 go build -o gofileserver-sync .
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui" -o gofileserver-sync.exe .
+CGO_ENABLED=0 go build -o kaliumdrive .
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui" -o kaliumdrive.exe .
 ```
 
 Linux needs GTK 4.14 or later and WebKitGTK 6.0 (`libwebkitgtk-6.0-4` on Debian
 and Ubuntu). Windows uses WebView2. macOS needs version 13 or later.
 
-The macOS app is not signed with an Apple Developer ID, so macOS blocks it at
-first. Open it once and choose Done, not Move to Trash. Then choose Open Anyway
+For builds without an Apple Developer ID, macOS may block the first launch. Open it once and choose Done, not Move to Trash. Then choose Open Anyway
 in System Settings under Privacy & Security. Allow access to the local network
 if your server is in it. After an update, macOS asks again whether the app may
 read its saved passwords. The command line is inside the app:
 
 ```sh
-"/Applications/GoFileServer Sync.app/Contents/MacOS/GoFileServer Sync" help
+"/Applications/KaliumDrive.app/Contents/MacOS/KaliumDrive" help
 ```
 
-The Windows programs are not signed either. Microsoft Defender may report them
+For unsigned Windows builds, Microsoft Defender may report the programs
 as `Trojan:Script/Wacatac.H!ml`. This is a guess of its machine-learning model,
 and we consider it a false positive. You can compare your download with
 `SHA256SUMS` in the release, or build the programs from source.
@@ -46,13 +67,17 @@ commit the `go.work` file.
 
 ## Release
 
-CI tests every push and builds the Linux, Windows and macOS archives with
-`scripts/package.sh`. Pushing a `v*` tag also publishes them as a GitHub release:
+CI builds Linux packages with nFPM v2.43.4 and compiles Windows setup with
+Inno Setup 6. Only a `v*` tag runs the universal macOS build and publishes a
+release with SHA256SUMS. A tag publishes immediately.
 
-```sh
-git tag -a v0.1.0 -m v0.1.0
-git push origin v0.1.0
-```
+Optional signing secrets for Windows are `WINDOWS_PFX` (base64) and
+`WINDOWS_PASSWORD`. For Apple signing and notarization set `APPLE_P12`
+(base64), `APPLE_PASSWORD`, `APPLE_IDENTITY`, `APPLE_ID`, `APPLE_TEAM` and
+`APPLE_APP_PASSWORD`. Without certificates the Windows files are unsigned
+and macOS uses an ad hoc signature.
+
+## Accounts and sync
 
 To add an account, enter the server URL and choose **Sign in with browser**, then
 approve in the browser. **Use an app password instead** asks for the user name and
@@ -66,11 +91,15 @@ The Search tab finds files and folders on your servers by name, also those that
 are not on this device. It uses Nextcloud's search API
 (`/ocs/v2.php/search/providers/files/search`). Sync works without it.
 
-The About tab shows the version, commit and build time. **Check for updates**
-asks GitHub for the release tags only when you click it, and says whether a newer
-version exists. It does not download anything. Each time you open the tab, it
-also asks the server of each account for its version; for a server without
-goFileServer's version endpoint it shows what `status.php` reports.
+Release builds check GitHub for a newer stable release at startup. Choose
+Later, Skip this version or Update. The About tab can check again even after
+you skip. Downloads start only after approval and must match GitHub's SHA-256
+digest and size. System-wide Linux updates require `pkexec`. Quit before
+continuing in Windows setup, extracting a portable ZIP or replacing the Mac
+app from the mounted DMG. Restart after installation.
+
+About also shows the build details and each server's version. For servers
+without goFileServer's version endpoint it uses `status.php`.
 
 In the desktop queue, different servers run in parallel by default. Turn
 this off in Sync settings to run one folder at a time. Running jobs finish
@@ -93,7 +122,7 @@ preserve exclusions and pause the folder with fresh sync history. Review
 both paths before resuming. No files are moved.
 
 The CLI uses the same database and credentials. On Windows use
-`gofileserver-sync-cli.exe` for commands: `gofileserver-sync.exe` has no
+`kaliumdrive-cli.exe` for commands: `kaliumdrive.exe` has no
 terminal, so it prints nothing and cannot ask for a password.
 
 ```sh

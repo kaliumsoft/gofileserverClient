@@ -1,0 +1,29 @@
+name: kaliumdrive
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+maintainer: Kalium Software <info@kaliumsoft.dev>
+description: Desktop and command-line folder synchronization for goFileServer, Nextcloud and ownCloud.
+homepage: https://kaliumsoft.dev/kaliumdrive/
+license: AGPL-3.0
+scripts:
+  preinstall: packaging/check-running.sh
+  preremove: packaging/check-running.sh
+overrides:
+  deb:
+    depends: ["libgtk-4-1 (>= 4.14)", libwebkitgtk-6.0-4]
+  rpm:
+    depends: ["gtk4 >= 4.14", webkitgtk6.0]
+contents:
+  - src: ./@STAGE@/kaliumdrive
+    dst: /usr/bin/kaliumdrive
+  - src: packaging/kaliumdrive.desktop
+    dst: /usr/share/applications/kaliumdrive.desktop
+  - src: scripts/icon.png
+    dst: /usr/share/icons/hicolor/512x512/apps/kaliumdrive.png
+  - src: LICENSE
+    dst: /usr/share/doc/kaliumdrive/LICENSE
+  - src: ./@STAGE@/THIRD_PARTY_LICENSES.txt
+    dst: /usr/share/doc/kaliumdrive/THIRD_PARTY_LICENSES.txt
+  - src: ./@STAGE@/format
+    dst: /usr/share/doc/kaliumdrive/format

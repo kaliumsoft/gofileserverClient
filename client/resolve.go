@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"gofileserverclient/storage"
+	"kaliumdrive/storage"
 )
 
 // Conflict decisions chosen in the desktop app, applied by the next sync of the mapping.
