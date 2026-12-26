@@ -65,9 +65,9 @@ func updateAsset(platform, arch, exe, home string) (string, string) {
 			if exe == filepath.Join(prefix, "bin", "kaliumdrive") {
 				if _, err := os.Stat(filepath.Join(prefix, "share/doc/kaliumdrive/shell-install")); err == nil {
 					if prefix == "/usr/local" {
-						return base + "-install.sh", "system installer"
+						return "kaliumdrive-linux-install.sh", "system installer"
 					}
-					return base + "-install.sh", "user installer"
+					return "kaliumdrive-linux-install.sh", "user installer"
 				}
 			}
 		}

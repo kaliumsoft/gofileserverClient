@@ -17,9 +17,10 @@ stage=$(mktemp -d "$prefix/bin/.kaliumdrive.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
 line=$(awk '/^# PAYLOAD$/ { print NR+1; exit }' "$0")
-tail -n "+${line:?}" "$0" > "$stage/archive"
-printf '%s  %s\n' '@DIGEST@' "$stage/archive" | sha256sum -c - >/dev/null
-tar xzf "$stage/archive" -C "$stage" --strip-components=1
+tail -n "+${line:?}" "$0" > "$stage/payload"
+printf '%s  %s\n' '@DIGEST@' "$stage/payload" | sha256sum -c - >/dev/null
+tar xf "$stage/payload" -C "$stage" "kaliumdrive-linux-$arch.tar.gz"
+tar xzf "$stage/kaliumdrive-linux-$arch.tar.gz" -C "$stage" --strip-components=1
 for f in kaliumdrive icon.png kaliumdrive.desktop LICENSE THIRD_PARTY_LICENSES.txt; do
     test -s "$stage/$f"
 done

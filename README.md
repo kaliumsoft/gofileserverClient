@@ -19,13 +19,13 @@ On macOS, remove any old development build from Login Items.
 
 - Windows x64 — run setup for your account or choose all users. A portable ZIP includes both the app and CLI.
 - macOS 13 or later — open the universal DMG and drag KaliumDrive to Applications.
-- Linux amd64 and arm64 — choose the DEB, RPM, portable tarball or bundled shell installer. For ARM64 substitute `arm64` for `amd64` below.
+- Linux amd64 and arm64 — choose the DEB, RPM or portable tarball for your processor, or the shell installer below, which works on both.
 
 ```sh
 # For your account
-sh kaliumdrive-linux-amd64-install.sh --user
+sh kaliumdrive-linux-install.sh --user
 # Or for all users
-sudo sh kaliumdrive-linux-amd64-install.sh
+sudo sh kaliumdrive-linux-install.sh
 ```
 
 Append `--uninstall` to the same command to remove the shell installation.
@@ -68,8 +68,8 @@ commit the `go.work` file.
 ## Release
 
 CI builds Linux packages with nFPM v2.43.4 and compiles Windows setup with
-Inno Setup 6. Only a `v*` tag runs the universal macOS build and publishes a
-release with SHA256SUMS. A tag publishes immediately.
+Inno Setup 6. Only a `v*` tag publishes a release with SHA256SUMS and runs the
+universal macOS build. A tag publishes immediately.
 
 Optional signing secrets for Windows are `WINDOWS_PFX` (base64) and
 `WINDOWS_PASSWORD`. For Apple signing and notarization set `APPLE_P12`
