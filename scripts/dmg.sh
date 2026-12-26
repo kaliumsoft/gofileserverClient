@@ -3,7 +3,7 @@ set -euo pipefail
 stage=$1
 app="$stage/KaliumDrive.app"
 exe="$app/Contents/MacOS/KaliumDrive"
-lipo -verify_arch x86_64 arm64 "$exe"
+lipo "$exe" -verify_arch x86_64 arm64
 otool -arch all -l "$exe" | awk '/minos/ { seen++; if ($2+0 > 13) exit 1 } END { if (!seen) exit 1 }'
 if [[ -n ${APPLE_P12:-} ]]; then
   tmp=$(mktemp -d)
