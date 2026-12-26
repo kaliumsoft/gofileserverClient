@@ -4,7 +4,7 @@ Edit the public project website in [`site/kaliumdrive/` in `kaliumsoft/.github`]
 
 # Packaging
 
-- Ship Windows x64 setup and ZIP, a universal macOS DMG on release tags only, and Linux amd64 and arm64 DEB, RPM, shell installer and tarball. No AppImage.
+- Ship Windows x64 setup and ZIP, Linux amd64 and arm64 DEB, RPM and tarball, plus one Linux shell installer for both. Build the universal macOS DMG on GitHub-hosted runners, on release tags only. No AppImage.
 - Do not publish legacy archive names or executable aliases. Keep migration from GoFileServer Sync and never reuse the old GitHub repository name.
 
 # Go conventions

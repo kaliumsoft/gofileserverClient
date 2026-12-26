@@ -30,7 +30,7 @@ jobs:
       - run: go test -race -count=1 ./...
 
   build:
-    runs-on: ${{ matrix.os == 'macos' && 'blacksmith-6vcpu-macos-26' || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.os == 'macos' && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 20
     strategy:
       matrix:
@@ -48,6 +48,7 @@ jobs:
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.4
           scripts/package.sh linux amd64
           scripts/package.sh linux arm64
+          scripts/linux-installer.sh
           scripts/test-installer.sh
       - if: matrix.os == 'windows'
         run: scripts/package.sh windows

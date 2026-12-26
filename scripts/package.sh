@@ -67,12 +67,6 @@ case "$1" in
     cp scripts/icon.png packaging/kaliumdrive.desktop "dist/$name/"
     cp "dist/$name/kaliumdrive" "dist/$name.bin"
     tar -C dist -czf "dist/$name.tar.gz" "$name"
-    case "$arch" in amd64) machine=x86_64;; arm64) machine=aarch64;; *) exit 1;; esac
-    digest=$(sha256sum "dist/$name.tar.gz" | cut -d' ' -f1)
-    cat packaging/{install-linux,check-running,install-payload}.sh |
-      sed -e "s/@MACHINE@/$machine/g" -e "s/@DIGEST@/$digest/" > "dist/$name-install.sh"
-    cat "dist/$name.tar.gz" >> "dist/$name-install.sh"
-    chmod +x "dist/$name-install.sh"
     sed "s|@STAGE@|dist/$name|g" packaging/nfpm.yml > "dist/$name/nfpm.yml"
     for format in deb rpm; do
       echo "$format" > "dist/$name/format"

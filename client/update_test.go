@@ -49,7 +49,8 @@ func TestUpdateAsset(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check("linux", "amd64", linux, "kaliumdrive-linux-amd64-install.sh")
+	check("linux", "amd64", linux, "kaliumdrive-linux-install.sh")
+	check("linux", "arm64", linux, "kaliumdrive-linux-install.sh")
 	check("windows", "amd64", windows, "kaliumdrive-windows-amd64-setup.exe")
 	check("darwin", "arm64", "/Applications/KaliumDrive.app/Contents/MacOS/kaliumdrive", "kaliumdrive-macos-universal.dmg")
 	check("darwin", "amd64", "/tmp/kaliumdrive", "kaliumdrive-macos-universal.dmg")
