@@ -34,9 +34,10 @@ Filename: "{app}\kaliumdrive.exe"; Description: "Launch KaliumDrive"; Flags: now
 [Code]
 function Running: Boolean;
 var
-  WMI, Processes: Variant;
+  Locator, WMI, Processes: Variant;
 begin
-  WMI := CreateOleObject('WbemScripting.SWbemLocator').ConnectServer('.', 'root\CIMV2');
+  Locator := CreateOleObject('WbemScripting.SWbemLocator');
+  WMI := Locator.ConnectServer('.', 'root\CIMV2');
   Processes := WMI.ExecQuery('SELECT Name FROM Win32_Process WHERE Name="kaliumdrive.exe" OR Name="kaliumdrive-cli.exe" OR Name="gofileserver-sync.exe" OR Name="gofileserver-sync-cli.exe"');
   Result := Processes.Count > 0;
 end;
