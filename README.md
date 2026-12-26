@@ -2,8 +2,10 @@
 
 [Website](https://kaliumsoft.dev/kaliumdrive/) · [Downloads](https://github.com/kaliumsoft/KaliumDrive/releases/latest)
 
-Desktop and CLI client for [GoFileServer](https://github.com/kaliumsoft/goFileServer),
-built in Go with [MyGo](https://github.com/egoist/mygo). The UI uses MyGo's
+Desktop and CLI client for [GoFileServer](https://github.com/kaliumsoft/goFileServer).
+It also works with [Nextcloud](https://nextcloud.com/) and
+[ownCloud](https://owncloud.com/) servers. It is built in Go with
+[MyGo](https://github.com/egoist/mygo). The UI uses MyGo's
 system webview. Account passwords use MyGo's OS credential vault and never
 enter the SQLite database. When no OS credential vault is available, passwords
 are stored as plaintext files under the user's config directory with owner-only
