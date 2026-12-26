@@ -16,6 +16,8 @@ OutputBaseFilename=kaliumdrive-windows-amd64-setup
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=no
+DefaultGroupName=KaliumDrive
+DisableProgramGroupPage=yes
 WizardStyle=modern
 
 [Tasks]
