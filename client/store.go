@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"gofileserverclient/exclusions"
-	"gofileserverclient/storage"
+	"kaliumdrive/exclusions"
+	"kaliumdrive/storage"
 )
 
 type Account struct {
@@ -408,7 +408,7 @@ func credentialPath(id string) (string, error) {
 }
 
 func storeCredential(id string, password []byte) error {
-	vault := mygo.Secrets.Service("GoFileServer Sync")
+	vault := mygo.Secrets.Service("KaliumDrive")
 	if err := vault.Set(id, password); err == nil {
 		return nil
 	} else if !errors.Is(err, errors.ErrUnsupported) {
@@ -451,12 +451,21 @@ func storeCredential(id string, password []byte) error {
 }
 
 func loadCredential(id string) ([]byte, error) {
-	vault := mygo.Secrets.Service("GoFileServer Sync")
+	vault := mygo.Secrets.Service("KaliumDrive")
 	password, err := vault.Get(id)
 	if err == nil {
 		return password, nil
 	}
 	if !errors.Is(err, errors.ErrUnsupported) && !errors.Is(err, mygo.ErrSecretNotFound) {
+		return nil, err
+	}
+	legacy := mygo.Secrets.Service(oldName)
+	if password, err := legacy.Get(id); err == nil {
+		if vault.Set(id, password) == nil {
+			_ = legacy.Delete(id)
+		}
+		return password, nil
+	} else if !errors.Is(err, errors.ErrUnsupported) && !errors.Is(err, mygo.ErrSecretNotFound) {
 		return nil, err
 	}
 	name, pathErr := credentialPath(id)
@@ -472,9 +481,11 @@ func loadCredential(id string) ([]byte, error) {
 }
 
 func deleteCredential(id string) error {
-	vaultErr := mygo.Secrets.Service("GoFileServer Sync").Delete(id)
-	if vaultErr != nil && !errors.Is(vaultErr, errors.ErrUnsupported) && !errors.Is(vaultErr, mygo.ErrSecretNotFound) {
-		return vaultErr
+	for _, service := range []string{oldName, "KaliumDrive"} {
+		vaultErr := mygo.Secrets.Service(service).Delete(id)
+		if vaultErr != nil && !errors.Is(vaultErr, errors.ErrUnsupported) && !errors.Is(vaultErr, mygo.ErrSecretNotFound) {
+			return vaultErr
+		}
 	}
 	name, err := credentialPath(id)
 	if err != nil {

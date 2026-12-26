@@ -267,7 +267,7 @@ func (q *syncQueue) run(ctx context.Context, job *syncJob) {
 		state, msg = "offline", fmt.Sprintf("Connection lost (%s); retrying in %s", shortCause(err), delay)
 	} else if errors.Is(err, errMappingBusy) {
 		// A file saved now must not wait for the next change or the hourly check.
-		state, msg = "offline", fmt.Sprintf("Another GoFileServer Sync process is working on this folder; retrying in %s", scheduleRetry(id))
+		state, msg = "offline", fmt.Sprintf("Another KaliumDrive process is working on this folder; retrying in %s", scheduleRetry(id))
 	} else if cause := certError(err); cause != nil {
 		state, msg = "error", "the certificate of the server is not accepted: "+cause.Error()
 	} else if errors.Is(err, errMissingLocal) {

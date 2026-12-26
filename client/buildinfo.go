@@ -6,7 +6,7 @@ import (
 	"runtime/debug"
 )
 
-// Set at link time, for example -ldflags "-X gofileserverclient/client.commit=abc1234".
+// Set at link time, for example -ldflags "-X kaliumdrive/client.commit=abc1234".
 var (
 	version   = "dev"
 	commit    = ""

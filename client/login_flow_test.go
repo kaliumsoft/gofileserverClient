@@ -106,7 +106,7 @@ func TestBrowserSignIn(t *testing.T) {
 	if password, err := loadCredential(as[0].ID); err != nil || string(password) != "new-token" {
 		t.Fatalf("stored %q: %v", password, err)
 	}
-	if len(f.opened) != 1 || f.opened[0] != f.login || !strings.HasPrefix(f.agent, "GoFileServer Sync (") {
+	if len(f.opened) != 1 || f.opened[0] != f.login || !strings.HasPrefix(f.agent, "KaliumDrive (") {
 		t.Fatal(f.opened, f.agent)
 	}
 }

@@ -7,8 +7,8 @@ import (
 	"path"
 	"strings"
 
-	"gofileserverclient/exclusions"
-	"gofileserverclient/storage"
+	"kaliumdrive/exclusions"
+	"kaliumdrive/storage"
 )
 
 func (Service) GlobalExclusions() (string, error) {

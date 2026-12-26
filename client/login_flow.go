@@ -236,5 +236,5 @@ func signInAgent() string {
 		}
 		return r
 	}, host)
-	return "GoFileServer Sync (" + host + ")"
+	return "KaliumDrive (" + host + ")"
 }

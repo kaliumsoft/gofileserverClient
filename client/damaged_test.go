@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"gofileserverclient/storage"
+	"kaliumdrive/storage"
 )
 
 func TestDamagedFolderDatabaseBlocksOnlyItsFolder(t *testing.T) {

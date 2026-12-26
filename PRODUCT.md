@@ -12,7 +12,7 @@ GoFileServer users who want selected server folders kept in sync with folders on
 
 ## Product Purpose
 
-GoFileServer Sync lets users access and maintain selected files across their GoFileServer account and local folders. Success means users can keep those copies in sync across devices and recover from conflicts or offline periods without silent data loss.
+KaliumDrive lets users access and maintain selected files across their GoFileServer account and local folders. Success means users can keep those copies in sync across devices and recover from conflicts or offline periods without silent data loss.
 
 ## Positioning
 
@@ -36,7 +36,7 @@ Users configure multiple server accounts and map remote folders to local folders
 
 ## Brand Commitments
 
-The current app name is GoFileServer Sync. No additional brand assets or voice rules are established.
+The current app name is KaliumDrive. No additional brand assets or voice rules are established.
 
 ## Evidence on Hand
 

@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
-	"gofileserverclient/filelock"
+	"kaliumdrive/filelock"
 )
 
 // errMappingBusy is returned when another process holds the folder.
-var errMappingBusy = errors.New("another GoFileServer Sync process is working on this folder, retry when it finishes")
+var errMappingBusy = errors.New("another KaliumDrive process is working on this folder, retry when it finishes")
 
 // lockMappingFile takes the cross-process lock of one mapping. Go mutexes cover only this
 // process; the desktop app and the CLI would otherwise reconcile the same files and history at once.

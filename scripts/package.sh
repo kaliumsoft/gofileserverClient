@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Build one release archive in dist/. Usage: scripts/package.sh linux|windows|macos
+# Build one target in dist/. Usage: scripts/package.sh linux|windows|macos [amd64|arm64]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-arch=amd64
+arch=${2:-amd64}
+case "$1/$arch" in linux/amd64|linux/arm64|windows/amd64|macos/amd64) ;; *) exit 1;; esac
 if [[ $1 == macos ]]; then arch=universal; fi
-name=gofileserver-sync-$1-$arch
+name=kaliumdrive-$1-$arch
 
 rm -rf "dist/$name"
 mkdir -p "dist/$name"
 # Shown at the bottom of the window.
 version=$(git describe --tags --always)
-info="-X gofileserverclient/client.version=$version -X gofileserverclient/client.commit=$(git rev-parse HEAD) -X gofileserverclient/client.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+if [[ $version != v* ]]; then version=0.0.0-dev.$version; fi
+info="-X kaliumdrive/client.version=$version -X kaliumdrive/client.commit=$(git rev-parse HEAD) -X kaliumdrive/client.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 # The MyGo CLI at the version of go.mod. GOOS must not be set here, or go run builds the CLI itself for it.
 mygo_build() {
   local mygo=github.com/egoist/mygo
@@ -18,7 +20,7 @@ mygo_build() {
 }
 if [[ $1 == macos ]]; then
   # The MyGo CLI makes one app for both processor types and signs it. That needs a Mac, so codesign stops the script elsewhere.
-  MYGO_LDFLAGS=$info mygo_build -platform darwin/universal -skip-dmg -o "dist/$name"
+  MACOSX_DEPLOYMENT_TARGET=13.0 MYGO_LDFLAGS=$info mygo_build -platform darwin/universal -skip-dmg -o "dist/$name"
   mv "dist/$name"/darwin-universal/*.app "dist/$name/"
   rmdir "dist/$name/darwin-universal"
   codesign --verify --deep --strict "dist/$name"/*.app
@@ -29,10 +31,10 @@ elif [[ $1 == windows ]]; then
   # selects the folder of the web view's data, so it must be the name of the file.
   identifier=$(python3 -c 'import json; print(json.load(open("mygo.json"))["identifier"])')
   config=dist/$name.config # inside the module, so that mygo finds the package
-  for bin in gofileserver-sync gofileserver-sync-cli; do
+  for bin in kaliumdrive kaliumdrive-cli; do
     rm -rf "$config"
     mkdir "$config"
-    printf '{"name": "%s", "identifier": "%s", "publisher": "Kalium Software", "main": "gofileserverclient", "icon": "../../scripts/icon.png"}\n' \
+    printf '{"name": "%s", "identifier": "%s", "publisher": "Kalium Software", "main": "kaliumdrive", "icon": "../../scripts/icon.png"}\n' \
       "$bin" "$identifier" > "$config/mygo.json"
     # mygo links with windowsgui, which gets no terminal, so commands need a program without it. The last -H wins.
     subsystem=
@@ -44,7 +46,7 @@ elif [[ $1 == windows ]]; then
   export GOOS=windows GOARCH=$arch CGO_ENABLED=0
 else
   export GOOS=$1 GOARCH=$arch CGO_ENABLED=0
-  go build -trimpath -ldflags="-s -w $info" -o "dist/$name/gofileserver-sync" .
+  go build -trimpath -ldflags="-s -w $info" -o "dist/$name/kaliumdrive" .
 fi
 cp LICENSE README.md "dist/$name/"
 
@@ -60,11 +62,28 @@ cp LICENSE README.md "dist/$name/"
     done
 } > "dist/$name/THIRD_PARTY_LICENSES.txt"
 
-cd dist
-if [[ $GOOS == windows ]]; then
-  rm -f "$name.zip"
-  python3 -m zipfile -c "$name.zip" "$name"
-else
-  tar czf "$name.tar.gz" "$name"
-fi
-rm -r "$name"
+case "$1" in
+  linux)
+    cp scripts/icon.png packaging/kaliumdrive.desktop "dist/$name/"
+    cp "dist/$name/kaliumdrive" "dist/$name.bin"
+    tar -C dist -czf "dist/$name.tar.gz" "$name"
+    case "$arch" in amd64) machine=x86_64;; arm64) machine=aarch64;; *) exit 1;; esac
+    digest=$(sha256sum "dist/$name.tar.gz" | cut -d' ' -f1)
+    cat packaging/{install-linux,check-running,install-payload}.sh |
+      sed -e "s/@MACHINE@/$machine/g" -e "s/@DIGEST@/$digest/" > "dist/$name-install.sh"
+    cat "dist/$name.tar.gz" >> "dist/$name-install.sh"
+    chmod +x "dist/$name-install.sh"
+    sed "s|@STAGE@|dist/$name|g" packaging/nfpm.yml > "dist/$name/nfpm.yml"
+    for format in deb rpm; do
+      echo "$format" > "dist/$name/format"
+      ARCH=$arch VERSION=${version#v} nfpm package -f "dist/$name/nfpm.yml" -p "$format" -t "dist/$name.$format"
+    done
+    ;;
+  windows)
+    (cd dist && python3 -m zipfile -c "$name.zip" "$name")
+    ;;
+  macos)
+    scripts/dmg.sh "dist/$name"
+    ;;
+esac
+rm -r "dist/$name"

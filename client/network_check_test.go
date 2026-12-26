@@ -126,7 +126,7 @@ func TestBusyFolderIsRetried(t *testing.T) {
 	unlock, err := lockMappingFile(r.m.ID)
 	r.check(err)
 	status, retry := queueRun(t, r.m.ID)
-	want := "Another GoFileServer Sync process is working on this folder; retrying in 2m0s"
+	want := "Another KaliumDrive process is working on this folder; retrying in 2m0s"
 	if status.State != "offline" || status.Message != want || !retry {
 		t.Fatalf("status %+v, retry %v", status, retry)
 	}

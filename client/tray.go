@@ -133,7 +133,7 @@ func (c *trayController) refresh(reload bool) {
 		folders, err := c.ops.Mappings()
 		if err != nil {
 			c.loaded = time.Time{}
-			if c.show("Cannot read the sync folders", "GoFileServer Sync") {
+			if c.show("Cannot read the sync folders", "KaliumDrive") {
 				log.Print("tray: ", err)
 			}
 			return
@@ -152,7 +152,7 @@ func (c *trayController) refresh(reload bool) {
 		lines[0] += " · " + c.note
 	}
 	c.mu.Unlock()
-	c.show(lines[0], "GoFileServer Sync\n"+strings.Join(lines, "\n"))
+	c.show(lines[0], "KaliumDrive\n"+strings.Join(lines, "\n"))
 }
 
 // run refreshes the texts every second, and at once after a state change.
@@ -185,7 +185,7 @@ func startTray(win *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) { fn() }
 	}
 	status := &mygo.MenuItem{Label: "Starting…", Disabled: true}
-	tray, err := mygo.NewTray(mygo.TrayOptions{ID: appConfigName, Icon: trayIcon, ToolTip: "GoFileServer Sync", Menu: mygo.NewMenu([]*mygo.MenuItem{
+	tray, err := mygo.NewTray(mygo.TrayOptions{ID: appConfigName, Icon: trayIcon, ToolTip: "KaliumDrive", Menu: mygo.NewMenu([]*mygo.MenuItem{
 		status,
 		mygo.Separator(),
 		{Label: "Open", Click: click(open)},

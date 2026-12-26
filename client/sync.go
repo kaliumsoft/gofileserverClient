@@ -25,11 +25,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
-	"gofileserverclient/exclusions"
-	"gofileserverclient/filelock"
-	"gofileserverclient/storage"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
+	"kaliumdrive/exclusions"
+	"kaliumdrive/filelock"
+	"kaliumdrive/storage"
 )
 
 var mappingLocks sync.Map

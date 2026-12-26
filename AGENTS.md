@@ -1,6 +1,11 @@
 # Project website
 
-Edit the public project website in [`site/gofileserverclient/` in `kaliumsoft/.github`](https://github.com/kaliumsoft/.github/tree/main/site/gofileserverclient). With sibling checkouts, use `../dot_github/site/gofileserverclient/`. The site is published at https://kaliumsoft.dev/gofileserverclient/.
+Edit the public project website in [`site/kaliumdrive/` in `kaliumsoft/.github`](https://github.com/kaliumsoft/.github/tree/main/site/kaliumdrive). With sibling checkouts, use `../dot_github/site/kaliumdrive/`. The site is published at https://kaliumsoft.dev/kaliumdrive/.
+
+# Packaging
+
+- Ship Windows x64 setup and ZIP, a universal macOS DMG on release tags only, and Linux amd64 and arm64 DEB, RPM, shell installer and tarball. No AppImage.
+- Do not publish legacy archive names or executable aliases. Keep migration from GoFileServer Sync and never reuse the old GitHub repository name.
 
 # Go conventions
 
@@ -47,5 +52,5 @@ Nextcloud and ownCloud client/server compatibility is a must. This client works 
 Do not change these without a migration decision:
 
 - CLI commands, flags and help text.
-- The data folder (`--config DIR`, by default `gofileserver-sync` in `os.UserConfigDir()`) and its files `settings.db` and `mappings/<id>.sqlite3`.
+- The data folder (`--config DIR`, by default `kaliumdrive` in `os.UserConfigDir()`) and its files `settings.db` and `mappings/<id>.sqlite3`.
 - The SQLite schema, the SQL text in `client/`, and the keys stored in the `state` and `registry_state` tables.

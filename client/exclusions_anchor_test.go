@@ -3,7 +3,7 @@ package client
 import (
 	"testing"
 
-	"gofileserverclient/exclusions"
+	"kaliumdrive/exclusions"
 )
 
 func TestSaveAnchoredRootFileRule(t *testing.T) {

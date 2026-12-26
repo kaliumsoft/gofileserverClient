@@ -1,4 +1,4 @@
-module gofileserverclient
+module kaliumdrive
 
 go 1.27.5
 
